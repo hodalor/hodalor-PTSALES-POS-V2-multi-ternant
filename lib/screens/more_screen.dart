@@ -5,6 +5,7 @@ import '../data/models.dart';
 import '../state/app_session.dart';
 import '../theme/app_colors.dart';
 import '../widgets/common.dart';
+import 'approvals_screen.dart';
 import 'records_screen.dart';
 import 'sales_list_screen.dart';
 
@@ -85,12 +86,7 @@ class MoreScreen extends StatelessWidget {
         );
         break;
       case 'Approvals':
-        page = RecordsScreen(
-          title: 'Approvals',
-          subtitle: 'Pending and completed approvals',
-          session: session,
-          rowsFor: (s) => mapGeneric(s.approvals, s),
-        );
+        page = ApprovalsScreen(session: session);
         break;
       case 'Staff & Users':
         page = RecordsScreen(

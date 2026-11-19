@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/models.dart';
+import '../screens/approvals_screen.dart';
 import '../state/app_session.dart';
 import '../theme/app_colors.dart';
 import 'brand_logo.dart';
@@ -62,15 +63,8 @@ class AppHeader extends StatelessWidget {
             children: [
               IconButton(
                 onPressed: () {
-                  final count = session.unreadNotifications;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        count == 0
-                            ? 'No pending approvals'
-                            : 'You have $count pending approval${count == 1 ? '' : 's'}',
-                      ),
-                    ),
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => ApprovalsScreen(session: session)),
                   );
                 },
                 icon: const Icon(Icons.notifications_none_rounded, color: AppColors.text),

@@ -4,6 +4,7 @@ import 'screens/login_screen.dart';
 import 'screens/main_shell.dart';
 import 'state/app_session.dart';
 import 'theme/app_theme.dart';
+import 'widgets/brand_logo.dart';
 
 class PtSalesApp extends StatefulWidget {
   const PtSalesApp({super.key});
@@ -26,8 +27,14 @@ class _PtSalesAppState extends State<PtSalesApp> {
     return AnimatedBuilder(
       animation: _session,
       builder: (context, _) {
-        return MaterialApp(
-          title: 'ptSales POS SYSTEM',
+        final settings = _session.settings ?? const <String, dynamic>{};
+        final appName = (settings['clientAppName'] ?? settings['appName'] ?? 'ptSales').toString().trim();
+        return AppBranding(
+          logoUrl: (settings['clientLogoUrl'] ?? '').toString(),
+          appName: appName.isEmpty ? 'ptSales' : appName,
+          apiBase: _session.client.baseUrl,
+          child: MaterialApp(
+          title: '${appName.isEmpty ? 'ptSales' : appName} POS SYSTEM',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light,
           builder: (context, child) {
@@ -55,6 +62,7 @@ class _PtSalesAppState extends State<PtSalesApp> {
                   session: _session,
                   onLoggedIn: () {},
                 ),
+        ),
         );
       },
     );

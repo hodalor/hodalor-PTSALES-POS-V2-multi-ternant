@@ -30,8 +30,9 @@ class DashboardScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final snap = session.snapshot;
-    final rawRole = session.role.isEmpty ? 'Manager' : session.role;
-    final name = rawRole[0].toUpperCase() + rawRole.substring(1);
+    final name = session.username.isNotEmpty
+        ? session.username.split(' ').first
+        : (session.role.isEmpty ? 'Manager' : session.role[0].toUpperCase() + session.role.substring(1));
     return ScrollRefresh(
       onRefresh: session.refresh,
       children: [

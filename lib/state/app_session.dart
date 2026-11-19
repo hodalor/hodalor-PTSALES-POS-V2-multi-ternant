@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/api_client.dart';
+import '../data/approval_item.dart';
 import '../data/models.dart';
 import '../data/snapshot.dart';
 
@@ -22,6 +23,7 @@ class AppSession extends ChangeNotifier {
   AppSnapshot snapshot = AppSnapshot.empty();
   String? syncError;
   bool syncing = false;
+  bool _inFlight = false;
   Timer? _poll;
 
   List<dynamic> sales = const [];
@@ -35,15 +37,24 @@ class AppSession extends ChangeNotifier {
   List<dynamic> purchases = const [];
   List<dynamic> adjustments = const [];
   List<dynamic> reconciliations = const [];
+  List<dynamic> discounts = const [];
+  List<dynamic> repayments = const [];
   Map<String, dynamic>? settings;
 
-  int get pendingApprovals {
-    return approvals.where((row) {
-      if (row is! Map) return false;
-      final status = (row['status'] ?? '').toString().toLowerCase();
-      return status.contains('pending');
-    }).length;
-  }
+  ApprovalCatalog get approvalCatalog => ApprovalCatalog(
+        currencySymbol: snapshot.currencySymbol,
+        branches: branches,
+        products: products,
+        approvals: approvals,
+        transfers: transfers,
+        adjustments: adjustments,
+        purchases: purchases,
+        refunds: refunds,
+        discounts: discounts,
+        repayments: repayments,
+      );
+
+  int get pendingApprovals => countPendingApprovals(approvalCatalog);
 
   Future<void> restore() async {
     await client.load();
@@ -91,7 +102,9 @@ class AppSession extends ChangeNotifier {
     tenantId = (userMap['tenantId'] ?? tenant).toString();
     username = (userMap['name'] ?? user).toString();
     role = (resp['role'] ?? 'Manager').toString();
-    grants = (resp['grants'] is List) ? List<String>.from(resp['grants'] as List) : const [];
+    grants = (resp['grants'] is List)
+        ? List<String>.from(resp['grants'] as List)
+        : (userMap['grants'] is List ? List<String>.from(userMap['grants'] as List) : const []);
     syncError = null;
     snapshot = AppSnapshot.empty(period: period);
     notifyListeners();
@@ -99,10 +112,13 @@ class AppSession extends ChangeNotifier {
     _startPolling();
   }
 
-  Future<void> refresh() async {
-    if (!isLoggedIn || client.token == null) return;
-    syncing = true;
-    notifyListeners();
+  Future<void> refresh({bool silent = false}) async {
+    if (!isLoggedIn || client.token == null || _inFlight) return;
+    _inFlight = true;
+    if (!silent) {
+      syncing = true;
+      notifyListeners();
+    }
     try {
       Future<List<dynamic>> listOrEmpty(String path, {Map<String, String>? query}) async {
         try {
@@ -116,7 +132,7 @@ class AppSession extends ChangeNotifier {
       }
 
       final results = await Future.wait([
-        listOrEmpty('/api/sales', query: {'all': '1'}),
+        listOrEmpty('/api/sales', query: {'limit': '500', 'days': '30'}),
         listOrEmpty('/api/products'),
         listOrEmpty('/api/branches'),
         client.request('/api/settings').then<dynamic>((v) => v).catchError((_) => null),
@@ -128,6 +144,10 @@ class AppSession extends ChangeNotifier {
         listOrEmpty('/api/purchases/requests'),
         listOrEmpty('/api/adjustments/requests'),
         listOrEmpty('/api/cash-reconciliations'),
+        listOrEmpty('/api/discount-approvals'),
+        listOrEmpty('/api/credits/repayments'),
+        listOrEmpty('/api/credits/customers'),
+        listOrEmpty('/api/credits/sales'),
       ]);
       sales = results[0] as List<dynamic>;
       products = results[1] as List<dynamic>;
@@ -144,12 +164,19 @@ class AppSession extends ChangeNotifier {
       purchases = results[9] as List<dynamic>;
       adjustments = results[10] as List<dynamic>;
       reconciliations = results[11] as List<dynamic>;
+      discounts = results[12] as List<dynamic>;
+      repayments = _enrichRepayments(
+        results[13] as List<dynamic>,
+        results[14] as List<dynamic>,
+        results[15] as List<dynamic>,
+      );
       unreadNotifications = pendingApprovals;
       _rebuild();
       syncError = null;
     } catch (e) {
       syncError = e.toString();
     } finally {
+      _inFlight = false;
       syncing = false;
       notifyListeners();
     }
@@ -174,7 +201,7 @@ class AppSession extends ChangeNotifier {
 
   void _startPolling() {
     _poll?.cancel();
-    _poll = Timer.periodic(const Duration(seconds: 25), (_) => refresh());
+    _poll = Timer.periodic(const Duration(seconds: 60), (_) => refresh(silent: true));
   }
 
   Future<void> logout() async {
@@ -196,6 +223,8 @@ class AppSession extends ChangeNotifier {
     purchases = const [];
     adjustments = const [];
     reconciliations = const [];
+    discounts = const [];
+    repayments = const [];
     snapshot = AppSnapshot.empty();
     syncError = null;
     notifyListeners();
@@ -205,6 +234,91 @@ class AppSession extends ChangeNotifier {
     selectedBranch = value;
     _rebuild();
     notifyListeners();
+  }
+
+  Future<void> decideApproval({
+    required ApprovalItem item,
+    required bool approve,
+    required String remark,
+  }) async {
+    final actor = {
+      'approverName': username,
+      'approverRole': role,
+    };
+    switch (item.endpoint) {
+      case 'transfers':
+      case 'adjustments':
+      case 'purchases':
+        await client.request(
+          approve ? '/api/${item.endpoint}/approve' : '/api/${item.endpoint}/reject',
+          method: 'POST',
+          body: {
+            'id': item.id,
+            'remark': remark,
+            ...actor,
+          },
+        );
+        break;
+      case 'refunds':
+        await client.request(
+          approve ? '/api/refunds/approve' : '/api/refunds/reject',
+          method: 'POST',
+          body: {
+            'id': item.id,
+            'approvalRemark': remark,
+            'remark': remark,
+            ...actor,
+          },
+        );
+        break;
+      case 'discounts':
+        await client.request(
+          approve
+              ? '/api/discount-approvals/${item.id}/approve'
+              : '/api/discount-approvals/${item.id}/reject',
+          method: 'POST',
+          body: {'remark': remark, ...actor},
+        );
+        break;
+      default:
+        await client.request(
+          approve ? '/api/approvals/${item.id}/approve' : '/api/approvals/${item.id}/reject',
+          method: 'POST',
+          body: approve
+              ? {'remark': remark, ...actor}
+              : {'reason': remark, ...actor},
+        );
+    }
+    await refresh();
+  }
+
+  List<dynamic> _enrichRepayments(List repayments, List customers, List creditSales) {
+    Map<String, Map<String, dynamic>> index(List rows, List<String> keys) {
+      final out = <String, Map<String, dynamic>>{};
+      for (final raw in rows) {
+        final row = asMap(raw);
+        for (final key in keys) {
+          final id = textOf(row, [key]);
+          if (id.isNotEmpty) out[id] = row;
+        }
+      }
+      return out;
+    }
+
+    final customerById = index(customers, ['_id', 'id', 'clientId', 'customerCode']);
+    final saleById = index(creditSales, ['_id', 'id', 'clientId']);
+    return [
+      for (final raw in repayments)
+        () {
+          final row = Map<String, dynamic>.from(asMap(raw));
+          final customer = customerById[textOf(row, ['customerId'])] ?? const <String, dynamic>{};
+          final sale = saleById[textOf(row, ['creditSaleId'])] ?? const <String, dynamic>{};
+          row['customerName'] = textOf(customer, ['name', 'businessName']);
+          row['customerCode'] = textOf(customer, ['customerCode']);
+          row['creditSaleRef'] = textOf(sale, ['invoiceSerial', 'receiptNumber', 'saleId']);
+          return row;
+        }()
+    ];
   }
 
   @override

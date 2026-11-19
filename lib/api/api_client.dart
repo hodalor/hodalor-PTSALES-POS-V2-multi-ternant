@@ -1,6 +1,6 @@
 import 'dart:convert';
+import 'dart:isolate';
 
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -20,8 +20,9 @@ class ApiClient {
   static const _baseKey = 'apiBaseUrl';
   static const _tokenKey = 'ptSales:authToken';
   static const _tenantKey = 'ptSales:tenantId';
+  static const hostedBaseUrl = 'https://posv2-backen-134682118245.europe-west9.run.app';
 
-  String baseUrl = 'http://localhost:4000';
+  String baseUrl = hostedBaseUrl;
   String? token;
   String? tenantId;
   String? role;
@@ -29,22 +30,13 @@ class ApiClient {
 
   Future<void> load() async {
     final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getString(_baseKey);
-    baseUrl = (saved ?? defaultBaseUrl()).replaceAll(RegExp(r'/+$'), '');
-    if (!kIsWeb &&
-        defaultTargetPlatform == TargetPlatform.android &&
-        (baseUrl.contains('localhost') || baseUrl.contains('127.0.0.1'))) {
-      baseUrl = 'http://10.0.2.2:4000';
-    }
+    baseUrl = hostedBaseUrl;
+    await prefs.setString(_baseKey, baseUrl);
     token = prefs.getString(_tokenKey);
     tenantId = prefs.getString(_tenantKey);
   }
 
-  static String defaultBaseUrl() {
-    if (kIsWeb) return 'http://localhost:4000';
-    if (defaultTargetPlatform == TargetPlatform.android) return 'http://10.0.2.2:4000';
-    return 'http://localhost:4000';
-  }
+  static String defaultBaseUrl() => hostedBaseUrl;
 
   Future<void> persistSession() async {
     final prefs = await SharedPreferences.getInstance();
@@ -89,16 +81,16 @@ class ApiClient {
       final uri = Uri.parse(url);
       switch (method) {
         case 'POST':
-          res = await http.post(uri, headers: headers, body: jsonEncode(body ?? {})).timeout(const Duration(seconds: 30));
+          res = await http.post(uri, headers: headers, body: jsonEncode(body ?? {})).timeout(const Duration(seconds: 60));
           break;
         case 'PUT':
-          res = await http.put(uri, headers: headers, body: jsonEncode(body ?? {})).timeout(const Duration(seconds: 30));
+          res = await http.put(uri, headers: headers, body: jsonEncode(body ?? {})).timeout(const Duration(seconds: 60));
           break;
         case 'PATCH':
-          res = await http.patch(uri, headers: headers, body: jsonEncode(body ?? {})).timeout(const Duration(seconds: 30));
+          res = await http.patch(uri, headers: headers, body: jsonEncode(body ?? {})).timeout(const Duration(seconds: 60));
           break;
         default:
-          res = await http.get(uri, headers: headers).timeout(const Duration(seconds: 30));
+          res = await http.get(uri, headers: headers).timeout(const Duration(seconds: 60));
       }
     } catch (e) {
       throw ApiException('Unable to reach the server. Please check the API and internet connection.', network: true);
@@ -112,8 +104,12 @@ class ApiClient {
       } catch (_) {}
       throw ApiException(message, status: res.statusCode);
     }
-    if (res.body.isEmpty) return null;
-    return jsonDecode(res.body);
+    if (res.bodyBytes.isEmpty) return null;
+    final bytes = res.bodyBytes;
+    if (bytes.length < 24 * 1024) {
+      return jsonDecode(utf8.decode(bytes));
+    }
+    return Isolate.run(() => jsonDecode(utf8.decode(bytes)));
   }
 
   Future<Map<String, dynamic>> login({

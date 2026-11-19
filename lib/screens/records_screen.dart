@@ -164,14 +164,20 @@ String pick(Map row, List<String> keys, [String fallback = '—']) {
   return fallback;
 }
 
-String pickDate(Map row, [List<String> keys = const ['date', 'createdAt', 'created_at', 'updatedAt']]) {
+DateTime? parseRecordDate(Map row, [List<String> keys = const ['createdAt', 'created_at', 'updatedAt', 'updated_at', 'date', 'ts']]) {
   for (final key in keys) {
     final value = row[key];
     if (value == null) continue;
     final dt = DateTime.tryParse(value.toString());
-    if (dt != null) return DateFormat('d MMM yyyy, HH:mm').format(dt.toLocal());
+    if (dt != null) return dt.toLocal();
   }
-  return '';
+  return null;
+}
+
+String pickDate(Map row, [List<String> keys = const ['date', 'createdAt', 'created_at', 'updatedAt']]) {
+  final dt = parseRecordDate(row, keys);
+  if (dt == null) return '';
+  return DateFormat('d MMM yyyy, HH:mm').format(dt);
 }
 
 String pickMoney(Map row, AppSession session, [List<String> keys = const ['amount', 'total', 'requestedAmount']]) {
@@ -183,22 +189,30 @@ String pickMoney(Map row, AppSession session, [List<String> keys = const ['amoun
 }
 
 List<RecordRow> mapGeneric(List<dynamic> source, AppSession session) {
-  return [
+  final rows = [
     for (final raw in source)
-      if (raw is Map)
-        RecordRow(
-          title: pick(raw, ['name', 'title', 'category', 'actionType', 'productName', 'receiptNumber', 'status']),
-          subtitle: [
-            pick(raw, ['note', 'reason', 'remark', 'role', 'initiatedByName', 'sellerName', 'createdBy'], ''),
-            pickDate(raw),
-            pick(raw, ['branchId', 'from', 'to', 'fromBranchId', 'toBranchId'], ''),
-          ].where((part) => part.isNotEmpty && part != '—').join(' · '),
-          trailing: pickMoney(raw, session).isNotEmpty
-              ? pickMoney(raw, session)
-              : pick(raw, ['status', 'qty', 'quantity', 'role'], ''),
-          badgeTone: (pick(raw, ['status'], '').toLowerCase().contains('pending'))
-              ? 'warn'
-              : (pick(raw, ['status'], '').toLowerCase().contains('reject') ? 'danger' : null),
-        ),
+      if (raw is Map) Map<String, dynamic>.from(raw),
+  ];
+  rows.sort((a, b) {
+    final at = parseRecordDate(a) ?? DateTime.fromMillisecondsSinceEpoch(0);
+    final bt = parseRecordDate(b) ?? DateTime.fromMillisecondsSinceEpoch(0);
+    return bt.compareTo(at);
+  });
+  return [
+    for (final raw in rows)
+      RecordRow(
+        title: pick(raw, ['name', 'title', 'category', 'actionType', 'productName', 'receiptNumber', 'status']),
+        subtitle: [
+          pick(raw, ['note', 'reason', 'remark', 'role', 'initiatedByName', 'sellerName', 'createdBy'], ''),
+          pickDate(raw),
+          pick(raw, ['branchId', 'from', 'to', 'fromBranchId', 'toBranchId'], ''),
+        ].where((part) => part.isNotEmpty && part != '—').join(' · '),
+        trailing: pickMoney(raw, session).isNotEmpty
+            ? pickMoney(raw, session)
+            : pick(raw, ['status', 'qty', 'quantity', 'role'], ''),
+        badgeTone: (pick(raw, ['status'], '').toLowerCase().contains('pending'))
+            ? 'warn'
+            : (pick(raw, ['status'], '').toLowerCase().contains('reject') ? 'danger' : null),
+      ),
   ];
 }
