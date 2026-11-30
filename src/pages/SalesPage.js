@@ -7,7 +7,7 @@ import { formatCurrency } from '../utils/currency';
 import { exportCsv, exportTablePdf } from '../utils/exporters';
 import OfflineQueueIndicator from '../components/OfflineQueueIndicator';
 import * as salesApi from '../api/sales';
-import { removeSales, setSales } from '../store/salesSlice';
+import { removeSales } from '../store/salesSlice';
 import { useToast } from '../components/ToastProvider';
 import InlineSpinner from '../components/InlineSpinner';
 import BranchSelect from '../components/BranchSelect';
@@ -175,12 +175,12 @@ function getSaleItemsSearchText(sale, productBrandById) {
 
 function SalesPage() {
   const dispatch = useDispatch();
-  const sales = useSelector(s => s.sales.sales);
   const refunds = useSelector(s => s.refunds.requests || []);
   const products = useSelector(s => s.products.products);
   const settings = useSelector(s => s.settings);
   const branches = useSelector(s => s.branches.branches);
   const auth = useSelector(s => s.auth);
+  const [pageSales, setPageSales] = useState([]);
   const roleLower = String(auth.role || '').toLowerCase();
   const grants = Array.isArray(auth.grants) ? auth.grants : [];
   const canViewRevenue = roleLower === 'superadmin' || roleLower === 'admin' || grants.includes('view_revenue') || grants.includes('view_financials');
@@ -233,34 +233,39 @@ function SalesPage() {
   }, [products]);
   const configuredCreditPackages = useMemo(() => {
     const configured = Array.isArray(settings.creditPackages) ? settings.creditPackages.map((item) => String(item || '').trim()).filter(Boolean) : [];
-    const discovered = sales
+    const discovered = pageSales
       .filter((sale) => String(sale?.creditMode || '').trim().toLowerCase() !== 'none' && String(sale?.creditMode || '').trim().toLowerCase() !== 'non_credit')
       .map((sale) => String(getCreditModeLabel(sale) || '').trim())
       .filter((label) => label && label !== 'Non Credit');
     return Array.from(new Set([...configured, ...discovered]));
-  }, [sales, settings.creditPackages]);
+  }, [pageSales, settings.creditPackages]);
   const approvedRefundInfoMap = useMemo(() => buildApprovedRefundInfoMap(refunds), [refunds]);
+  const loadPageSales = useCallback(async () => {
+    const params = { all: true, limit: 8000 };
+    if (selectedBranchId) params.branchId = selectedBranchId;
+    const fromDate = periodMode === 'all_time' ? null : parseRangeStart(dateFrom);
+    const toDate = periodMode === 'all_time' ? null : parseRangeEnd(dateTo);
+    if (fromDate) params.from = fromDate.toISOString();
+    if (toDate) params.to = toDate.toISOString();
+    setLoadingSales(true);
+    try {
+      const [rows, queuedRows] = await Promise.all([
+        salesApi.list(params),
+        listQueuedSales()
+      ]);
+      const queued = (Array.isArray(queuedRows) ? queuedRows : []).filter((sale) => (
+        periodMode === 'all_time' || isDateWithinRange(sale?.created_at, fromDate, toDate)
+      ));
+      setPageSales((Array.isArray(rows) ? rows : []).concat(queued));
+    } catch (e) {
+      toast.show(String(e?.message || 'Failed to load sales'), { type: 'error' });
+    } finally {
+      setLoadingSales(false);
+    }
+  }, [dateFrom, dateTo, periodMode, selectedBranchId, toast]);
   useEffect(() => {
-    let alive = true;
-    (async () => {
-      const branchScope = selectedBranchId ? selectedBranchId : '';
-      try {
-        setLoadingSales(true);
-        const [rows, queuedRows] = await Promise.all([
-          salesApi.list(branchScope ? { branchId: branchScope, all: true } : { all: true }),
-          listQueuedSales()
-        ]);
-        if (!alive) return;
-        dispatch(setSales((Array.isArray(rows) ? rows : []).concat(Array.isArray(queuedRows) ? queuedRows : [])));
-      } catch (e) {
-        if (!alive) return;
-        toast.show(String(e?.message || 'Failed to load sales'), { type: 'error' });
-      } finally {
-        if (alive) setLoadingSales(false);
-      }
-    })();
-    return () => { alive = false; };
-  }, [dispatch, selectedBranchId, toast]);
+    void loadPageSales();
+  }, [loadPageSales]);
   const branchLabel = useCallback((sale) => (
     sale.branchName || (branches.find(b => b.id === sale.branchId)?.name || sale.branchId || '-')
   ), [branches]);
@@ -271,7 +276,7 @@ function SalesPage() {
   }, [allowedBranches, branches, canViewCashierCompetitionAll]);
   const competitionAllowedBranchIdSet = useMemo(() => new Set(competitionAllowedBranchIds), [competitionAllowedBranchIds]);
   const filteredByBranch = useMemo(() => {
-    let list = sales;
+    let list = pageSales;
     if (tab === 'leaderboard' || tab === 'branches') {
       if (selectedBranchId) {
         list = list.filter(sale => String(sale.branchId || '') === String(selectedBranchId));
@@ -285,7 +290,7 @@ function SalesPage() {
       return list;
     }
     return list;
-  }, [canUseCompetitionScope, competitionAllowedBranchIdSet, sales, selectedBranchId, tab]);
+  }, [canUseCompetitionScope, competitionAllowedBranchIdSet, pageSales, selectedBranchId, tab]);
   const filteredSales = useMemo(() => {
     let list = filteredByBranch;
     const fromDate = periodMode === 'all_time' ? null : parseRangeStart(dateFrom);
@@ -358,11 +363,11 @@ function SalesPage() {
 
   const creditPackageOptions = useMemo(() => {
     return Array.from(new Set(
-      (sales || [])
+      (pageSales || [])
         .map((sale) => String(sale.creditPackageName || '').trim())
         .filter(Boolean)
     )).sort((a, b) => a.localeCompare(b));
-  }, [sales]);
+  }, [pageSales]);
 
   const summary = useMemo(() => {
     const summarySales = filteredSales.filter((sale) => !getSaleRefundBadge(sale, approvedRefundInfoMap));
@@ -553,9 +558,7 @@ function SalesPage() {
       setEditingSaleSaving(true);
       const saleId = String(editingSale.id || editingSale._id || editingSale.clientId || '');
       await salesApi.updateSaleDate(saleId, { saleDateTime: nextDate.toISOString() });
-      const branchScope = selectedBranchId ? { branchId: selectedBranchId, all: true } : { all: true };
-      const rows = await salesApi.list(branchScope);
-      dispatch(setSales(Array.isArray(rows) ? rows : []));
+      await loadPageSales();
       toast.show('Sale date updated', { type: 'success' });
       closeSaleDateEditor();
     } catch (e) {
@@ -591,9 +594,7 @@ function SalesPage() {
         creditPackageName: nextPackageName,
         creditPackageId: nextPackageName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
       });
-      const branchScope = selectedBranchId ? { branchId: selectedBranchId, all: true } : { all: true };
-      const rows = await salesApi.list(branchScope);
-      dispatch(setSales(Array.isArray(rows) ? rows : []));
+      await loadPageSales();
       toast.show('Credit package updated', { type: 'success' });
       closeCreditPackageEditor();
     } catch (e) {
@@ -613,6 +614,7 @@ function SalesPage() {
       setBulkDeleting(true);
       await salesApi.removeMany(ids);
       dispatch(removeSales(ids));
+      setPageSales((current) => current.filter((sale) => !ids.includes(String(sale.id || sale._id || sale.clientId || ''))));
       setSelectedSaleIds([]);
       setBulkAction('');
       toast.show('Sale records moved to Super Bin', { type: 'success' });
