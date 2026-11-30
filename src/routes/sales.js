@@ -24,7 +24,7 @@ import { assertOutgoingAvailability } from '../utils/inTransitLocks.js';
 import { computeSaleTaxTotals, normalizeTierTaxForPrice } from '../utils/productTax.js';
 import { formatValidationError, validateEnforced } from '../validation/logOnlyValidation.js';
 import { saleCreateSchema } from '../validation/schemas.js';
-import { daysAgoDate, resolveListLimit, SALES_HARD_MAX } from '../utils/queryLimits.js';
+import { daysAgoDate, resolveListLimit, SALES_HARD_MAX, SALES_RANGE_MAX } from '../utils/queryLimits.js';
 
 const r = Router();
 
@@ -159,6 +159,17 @@ function normalizeSaleFinancials(row = {}) {
   };
 }
 
+function parseQueryDate(value, endOfDay = false) {
+  const raw = String(value || '').trim();
+  if (!raw) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    const dt = new Date(`${raw}T${endOfDay ? '23:59:59.999' : '00:00:00'}`);
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+  const dt = new Date(raw);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
 r.get('/', requireRoleOrPerm(['Admin','Manager','Cashier'], [
   'view_sales',
   'see_sales',
@@ -195,21 +206,23 @@ r.get('/', requireRoleOrPerm(['Admin','Manager','Cashier'], [
     query.branchId = requestedBranchId;
   }
   // Bound every sales list — `all=1` is no longer unlimited (caps at SALES_HARD_MAX).
+  // A chosen from/to range can be larger than the recent-list cap so older months are not cut off.
+  const ranged = Boolean(req.query.from || req.query.to);
   const limit = resolveListLimit(req.query, {
-    defaultLimit: 200,
-    hardMax: SALES_HARD_MAX,
-    hardMaxAll: SALES_HARD_MAX
+    defaultLimit: ranged ? SALES_RANGE_MAX : 200,
+    hardMax: ranged ? SALES_RANGE_MAX : SALES_HARD_MAX,
+    hardMaxAll: ranged ? SALES_RANGE_MAX : SALES_HARD_MAX
   });
   const days = Number(req.query.days);
   if (req.query.from || req.query.to) {
     query.created_at = { ...(query.created_at || {}) };
-    if (req.query.from) query.created_at.$gte = new Date(req.query.from);
+    if (req.query.from) {
+      const start = parseQueryDate(req.query.from, false);
+      if (start) query.created_at.$gte = start;
+    }
     if (req.query.to) {
-      const end = new Date(req.query.to);
-      if (!Number.isNaN(end.getTime())) {
-        end.setHours(23, 59, 59, 999);
-        query.created_at.$lte = end;
-      }
+      const end = parseQueryDate(req.query.to, true);
+      if (end) query.created_at.$lte = end;
     }
   } else if (Number.isFinite(days) && days > 0) {
     query.created_at = { ...(query.created_at || {}), $gte: daysAgoDate(days) };

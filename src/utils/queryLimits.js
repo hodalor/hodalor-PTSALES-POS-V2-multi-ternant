@@ -3,6 +3,7 @@
 export const LIST_HARD_MAX = 500;
 export const LIST_DEFAULT = 100;
 export const SALES_HARD_MAX = 2000;
+export const SALES_RANGE_MAX = 8000;
 export const PRODUCT_UNITS_HARD_MAX = 500;
 export const AUDIT_HARD_MAX = 1000;
 
