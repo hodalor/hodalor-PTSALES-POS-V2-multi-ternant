@@ -2475,49 +2475,78 @@ function PosPage({ mode = 'retail' }) {
         <div className="pos-products-scroll">
         {!isNonRetail && promotionsOpen ? (
           <div className="pos-promotions-panel">
-            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', marginBottom: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
               <strong>{t('Promotions')}</strong>
-              <select className="select" value={promotionSort} onChange={(event) => setPromotionSort(event.target.value)} style={{ width: 180 }}>
-                <option value="newest">{t('Newest promotion')}</option>
-                <option value="oldest">{t('Oldest promotion')}</option>
-                <option value="name">{t('Promotion name')}</option>
-              </select>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                <div className="filter-actions">
+                  <button type="button" className={`btn-toggle ${view === 'grid' ? 'active' : ''}`} onClick={() => setView('grid')} aria-label={t('Card view')} title={t('Card view')}>
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" stroke="currentColor" strokeWidth="2"/></svg>
+                  </button>
+                  <button type="button" className={`btn-toggle ${view === 'list' ? 'active' : ''}`} onClick={() => setView('list')} aria-label={t('List view')} title={t('List view')}>
+                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" strokeWidth="2"/></svg>
+                  </button>
+                </div>
+                <select className="select" value={promotionSort} onChange={(event) => setPromotionSort(event.target.value)} style={{ width: 180 }}>
+                  <option value="newest">{t('Newest promotion')}</option>
+                  <option value="oldest">{t('Oldest promotion')}</option>
+                  <option value="name">{t('Promotion name')}</option>
+                </select>
+              </div>
             </div>
             {visiblePromotions.length === 0 ? <div style={{ color: '#64748b' }}>{t('No active promotions for this branch.')}</div> : null}
-            <div style={{ display: 'grid', gap: 12 }}>
-              {visiblePromotions.map((promotion) => (
-                <div key={promotion._id} className="card" style={{ padding: 12 }}>
-                  <div style={{ fontWeight: 800, marginBottom: 8 }}>{promotion.name}</div>
-                  <div style={{ display: 'grid', gap: 8 }}>
-                    {(promotion.combos || []).map((combo) => {
-                      const available = comboSetsAvailable(combo, products, activeBranchId, cart.items);
-                      return (
-                        <button
-                          key={combo.id}
-                          type="button"
-                          className="btn"
-                          onClick={() => addPromotionCombo(promotion, combo)}
-                          disabled={available < 1}
-                          style={{ display: 'flex', justifyContent: 'space-between', gap: 12, textAlign: 'left', width: '100%', alignItems: 'center' }}
-                        >
-                          <span style={{ display: 'flex', gap: 10, alignItems: 'center', minWidth: 0 }}>
-                            {combo.image ? (
-                              <img src={combo.image} alt="" style={{ width: 52, height: 52, objectFit: 'cover', borderRadius: 8, flex: '0 0 auto' }} />
-                            ) : null}
-                            <span style={{ minWidth: 0 }}>
-                              <strong>{combo.name}</strong>
-                              <span style={{ display: 'block', color: '#64748b', fontSize: 12 }}>{(combo.items || []).map((item) => `${item.qty} x ${item.name}`).join(', ')}</span>
-                              <span style={{ display: 'block', color: '#64748b', fontSize: 12 }}>{t('Available')}: {available}</span>
-                            </span>
-                          </span>
-                          <strong>{formatCurrency(Number(combo.promoPrice || 0), settings)}</strong>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
+            {view === 'grid' ? (
+              <div className="product-grid">
+                {visiblePromotions.flatMap((promotion) => (promotion.combos || []).map((combo) => {
+                  const available = comboSetsAvailable(combo, products, activeBranchId, cart.items);
+                  const contents = (combo.items || []).map((item) => `${item.qty} x ${item.name}`).join(', ');
+                  return (
+                    <button
+                      key={`${promotion._id}-${combo.id}`}
+                      type="button"
+                      className="product-card"
+                      onClick={() => addPromotionCombo(promotion, combo)}
+                      disabled={available < 1}
+                      style={available < 1 ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}
+                    >
+                      {combo.image ? <img src={combo.image} alt="" className="product-img" /> : null}
+                      <div className="product-name">{combo.name}</div>
+                      <div className="product-sku">{promotion.name}</div>
+                      {contents ? <div className="product-sku">{contents}</div> : null}
+                      <div className="product-price">{formatCurrency(Number(combo.promoPrice || 0), settings)}</div>
+                      <div className="product-stock" style={{ color: available < 1 ? '#b91c1c' : '#047857' }}>{t('Available')}: {available}</div>
+                    </button>
+                  );
+                }))}
+              </div>
+            ) : (
+              <div className="product-list">
+                {visiblePromotions.flatMap((promotion) => (promotion.combos || []).map((combo) => {
+                  const available = comboSetsAvailable(combo, products, activeBranchId, cart.items);
+                  const contents = (combo.items || []).map((item) => `${item.qty} x ${item.name}`).join(', ');
+                  return (
+                    <button
+                      key={`${promotion._id}-${combo.id}`}
+                      type="button"
+                      className="product-list-item"
+                      onClick={() => addPromotionCombo(promotion, combo)}
+                      disabled={available < 1}
+                      style={available < 1 ? { opacity: 0.55, cursor: 'not-allowed' } : undefined}
+                    >
+                      {combo.image ? <img src={combo.image} alt="" className="thumb" /> : <div className="thumb-placeholder">---</div>}
+                      <div className="meta">
+                        <div className="details">
+                          <div className="title">{combo.name}</div>
+                          <div className="sku">{promotion.name}</div>
+                          {contents ? <div className="sku">{contents}</div> : null}
+                        </div>
+                        <div className="stock" style={{ color: available < 1 ? '#b91c1c' : '#047857' }}>{t('Available')}: {available}</div>
+                      </div>
+                      <div className="price">{formatCurrency(Number(combo.promoPrice || 0), settings)}</div>
+                    </button>
+                  );
+                }))}
+              </div>
+            )}
           </div>
         ) : null}
         {missingInventoryBranch && (
