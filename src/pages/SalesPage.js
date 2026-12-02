@@ -177,6 +177,7 @@ function SalesPage() {
   const dispatch = useDispatch();
   const refunds = useSelector(s => s.refunds.requests || []);
   const products = useSelector(s => s.products.products);
+  const customers = useSelector(s => s.customers.customers);
   const settings = useSelector(s => s.settings);
   const branches = useSelector(s => s.branches.branches);
   const auth = useSelector(s => s.auth);
@@ -228,12 +229,24 @@ function SalesPage() {
   const [exportFormat, setExportFormat] = useState('csv');
   const [exportFieldKeys, setExportFieldKeys] = useState(() => {
     try {
-      const parsed = JSON.parse(localStorage.getItem('ptsales.salesExportFields') || 'null');
+      const parsed = JSON.parse(localStorage.getItem('ptsales.salesExportFields.v2') || 'null');
       return Array.isArray(parsed) ? parsed.map(String) : [];
     } catch {
       return [];
     }
   });
+  const customerLocationByKey = useMemo(() => {
+    const map = new Map();
+    (customers || []).forEach((customer) => {
+      const location = [customer?.address, customer?.businessAddress].map((value) => String(value || '').trim()).filter(Boolean).join(' • ');
+      if (!location) return;
+      const id = String(customer.id || customer._id || '');
+      const code = String(customer.customerCode || '');
+      if (id) map.set(id, location);
+      if (code) map.set(`code:${code}`, location);
+    });
+    return map;
+  }, [customers]);
   const productBrandById = useMemo(() => {
     const map = new Map();
     (products || []).forEach((product) => {
@@ -634,6 +647,13 @@ function SalesPage() {
       setBulkDeleting(false);
     }
   }
+  function saleCustomerLocation(sale) {
+    const stored = [sale?.customerAddress, sale?.customerBusinessAddress].map((value) => String(value || '').trim()).filter(Boolean);
+    if (stored.length) return [...new Set(stored)].join(' • ');
+    const id = String(sale?.customerId || '');
+    const code = String(sale?.customerCode || '');
+    return customerLocationByKey.get(id) || (code ? customerLocationByKey.get(`code:${code}`) : '') || '';
+  }
   const exportHeaders = useMemo(() => {
     const fromDate = periodMode === 'all_time' ? null : parseRangeStart(dateFrom);
     const toDate = periodMode === 'all_time' ? null : parseRangeEnd(dateTo);
@@ -670,6 +690,7 @@ function SalesPage() {
       { key: 'receipt', label: 'Receipt', csv: (sale) => sale.receiptNumber || '', pdf: (sale) => sale.receiptNumber || '' },
       { key: 'customer', label: 'Customer', csv: (sale) => sale.customerName || '', pdf: (sale) => sale.customerName || '' },
       { key: 'customerPhone', label: 'Customer Phone', csv: (sale) => sale.customerPhone || '', pdf: (sale) => sale.customerPhone || '' },
+      { key: 'customerLocation', label: 'Customer Location', csv: saleCustomerLocation, pdf: saleCustomerLocation },
       { key: 'customerCode', label: 'Customer Code', csv: (sale) => sale.customerCode || '', pdf: (sale) => sale.customerCode || '' },
       { key: 'items', label: 'Items', csv: itemText, pdf: itemText },
       { key: 'brands', label: 'Brand', csv: brandText, pdf: brandText },
@@ -685,21 +706,21 @@ function SalesPage() {
       { key: 'payments', label: 'Payments', csv: paymentText, pdf: paymentText },
       { key: 'record', label: 'Record', csv: (sale) => getSaleRecordLabel(sale), pdf: (sale) => getSaleRecordLabel(sale) }
     ];
-  }, [branchLabel, canViewCost, canViewProfit, canViewRevenue, dateFrom, dateTo, periodMode, productBrandById, settings]);
+  }, [branchLabel, canViewCost, canViewProfit, canViewRevenue, customerLocationByKey, dateFrom, dateTo, periodMode, productBrandById, settings]);
   useEffect(() => {
     setExportFieldKeys((prev) => {
       const allowed = exportHeaders.map((header) => header.key);
       const allowedSet = new Set(allowed);
       const source = Array.isArray(prev) && prev.length > 0
         ? prev
-        : ['date', 'branch', 'seller', 'invoice', 'customer', 'brands', 'items', 'total', 'cost', 'profit', 'paid', 'remaining', 'status'];
+        : ['date', 'branch', 'seller', 'invoice', 'customer', 'customerLocation', 'brands', 'items', 'total', 'cost', 'profit', 'paid', 'remaining', 'status'];
       const filtered = source.filter((key) => allowedSet.has(key));
       return filtered.length > 0 ? filtered : allowed;
     });
   }, [exportHeaders]);
   useEffect(() => {
     if (!exportFieldKeys.length) return;
-    try { localStorage.setItem('ptsales.salesExportFields', JSON.stringify(exportFieldKeys)); } catch {}
+    try { localStorage.setItem('ptsales.salesExportFields.v2', JSON.stringify(exportFieldKeys)); } catch {}
   }, [exportFieldKeys]);
   const selectedExportHeaders = useMemo(() => {
     const selected = new Set(exportFieldKeys);
