@@ -224,6 +224,16 @@ function SalesPage() {
   const [editingCreditPackageSale, setEditingCreditPackageSale] = useState(null);
   const [editingCreditPackageName, setEditingCreditPackageName] = useState('');
   const [editingCreditPackageSaving, setEditingCreditPackageSaving] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportFormat, setExportFormat] = useState('csv');
+  const [exportFieldKeys, setExportFieldKeys] = useState(() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem('ptsales.salesExportFields') || 'null');
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  });
   const productBrandById = useMemo(() => {
     const map = new Map();
     (products || []).forEach((product) => {
@@ -624,41 +634,96 @@ function SalesPage() {
       setBulkDeleting(false);
     }
   }
-  function onExportCsv() {
+  const exportHeaders = useMemo(() => {
     const fromDate = periodMode === 'all_time' ? null : parseRangeStart(dateFrom);
     const toDate = periodMode === 'all_time' ? null : parseRangeEnd(dateTo);
-    const headers = [
-      { key: 'date', label: 'Date', value: s => formatDateTime(s.created_at) },
-      { key: 'branch', label: 'Branch', value: s => branchLabel(s) },
-      { key: 'seller', label: 'Seller', value: s => s.sellerName || '' },
-      { key: 'invoice', label: 'Invoice', value: s => s.invoiceSerial || '' },
-      { key: 'items', label: 'Items', value: s => s.items.map(i => `${i.name}${i.brand ? ` (${i.brand})` : ''}x${i.qty}`).join('; ') },
-      { key: 'total', label: 'Sale Total', value: s => getSaleDisplayTotal(s) },
-      ...(canViewCost ? [{ key: 'cost', label: 'Cost Price', value: s => getSaleBookedCost(s) }] : []),
-      ...(canViewProfit ? [{ key: 'profit', label: 'Profit', value: s => getSaleBookedProfit(s) }] : []),
-      { key: 'paid', label: 'Collected In Period', value: s => getSaleRangeTotals(s, fromDate, toDate).revenue },
-      { key: 'remaining', label: 'Remaining', value: s => Number(s.outstandingTotal || s.outstandingBalance || 0) },
-      { key: 'status', label: 'Status', value: s => getSaleSettlementStatus(s) }
+    const itemText = (sale) => (Array.isArray(sale?.items) ? sale.items : [])
+      .map((item) => `${item?.name || 'Item'}${item?.spec ? ` [${item.spec}]` : ''} x${item?.qty || 0}`)
+      .join('; ');
+    const brandText = (sale) => {
+      const seen = new Set();
+      const brands = [];
+      (Array.isArray(sale?.items) ? sale.items : []).forEach((item) => {
+        const brand = String(item?.brand || productBrandById.get(String(item?.productId || '')) || '').trim();
+        const key = brand.toLowerCase();
+        if (!brand || seen.has(key)) return;
+        seen.add(key);
+        brands.push(brand);
+      });
+      return brands.join(', ');
+    };
+    const skuText = (sale) => (Array.isArray(sale?.items) ? sale.items : [])
+      .map((item) => String(item?.sku || '').trim())
+      .filter(Boolean)
+      .join(', ');
+    const paymentText = (sale) => (Array.isArray(sale?.payment_methods) ? sale.payment_methods : [])
+      .map((row) => [row?.type, row?.amount].filter((part) => part !== undefined && part !== null && String(part) !== '').join(' '))
+      .filter(Boolean)
+      .join('; ');
+    return [
+      { key: 'date', label: 'Date', csv: (sale) => formatDateTime(sale.created_at), pdf: (sale) => formatDateTime(sale.created_at) },
+      { key: 'branch', label: 'Branch', csv: (sale) => branchLabel(sale), pdf: (sale) => branchLabel(sale) },
+      { key: 'type', label: 'Type', csv: (sale) => getSaleTypeLabel(sale), pdf: (sale) => getSaleTypeLabel(sale) },
+      { key: 'creditMode', label: 'Credit Mode', csv: (sale) => getCreditModeLabel(sale), pdf: (sale) => getCreditModeLabel(sale) },
+      { key: 'seller', label: 'Seller', csv: (sale) => sale.sellerName || '', pdf: (sale) => sale.sellerName || '' },
+      { key: 'invoice', label: 'Invoice', csv: (sale) => sale.invoiceSerial || '', pdf: (sale) => sale.invoiceSerial || '' },
+      { key: 'receipt', label: 'Receipt', csv: (sale) => sale.receiptNumber || '', pdf: (sale) => sale.receiptNumber || '' },
+      { key: 'customer', label: 'Customer', csv: (sale) => sale.customerName || '', pdf: (sale) => sale.customerName || '' },
+      { key: 'customerPhone', label: 'Customer Phone', csv: (sale) => sale.customerPhone || '', pdf: (sale) => sale.customerPhone || '' },
+      { key: 'customerCode', label: 'Customer Code', csv: (sale) => sale.customerCode || '', pdf: (sale) => sale.customerCode || '' },
+      { key: 'items', label: 'Items', csv: itemText, pdf: itemText },
+      { key: 'brands', label: 'Brand', csv: brandText, pdf: brandText },
+      { key: 'skus', label: 'SKU', csv: skuText, pdf: skuText },
+      { key: 'subtotal', label: 'Subtotal', csv: (sale) => getSaleDisplaySubtotal(sale), pdf: (sale) => maskRevenue(getSaleDisplaySubtotal(sale)) },
+      { key: 'discount', label: 'Discount', csv: (sale) => Number(sale.discount || 0), pdf: (sale) => maskRevenue(sale.discount) },
+      { key: 'total', label: 'Sale Total', csv: (sale) => getSaleDisplayTotal(sale), pdf: (sale) => formatCurrency(getSaleDisplayTotal(sale), settings) },
+      ...(canViewCost ? [{ key: 'cost', label: 'Cost Price', csv: (sale) => getSaleBookedCost(sale), pdf: (sale) => formatCurrency(getSaleBookedCost(sale), settings) }] : []),
+      ...(canViewProfit ? [{ key: 'profit', label: 'Profit', csv: (sale) => getSaleBookedProfit(sale), pdf: (sale) => formatCurrency(getSaleBookedProfit(sale), settings) }] : []),
+      { key: 'paid', label: 'Collected In Period', csv: (sale) => getSaleRangeTotals(sale, fromDate, toDate).revenue, pdf: (sale) => maskRevenue(getSaleRangeTotals(sale, fromDate, toDate).revenue) },
+      { key: 'remaining', label: 'Remaining', csv: (sale) => Number(sale.outstandingTotal || sale.outstandingBalance || 0), pdf: (sale) => maskRevenue(sale.outstandingTotal || sale.outstandingBalance || 0) },
+      { key: 'status', label: 'Status', csv: (sale) => getSaleSettlementStatus(sale), pdf: (sale) => getSaleSettlementStatus(sale) },
+      { key: 'payments', label: 'Payments', csv: paymentText, pdf: paymentText },
+      { key: 'record', label: 'Record', csv: (sale) => getSaleRecordLabel(sale), pdf: (sale) => getSaleRecordLabel(sale) }
     ];
-    exportCsv('sales.csv', headers, filteredSales);
-  }
-  function onExportPdf() {
-    const fromDate = periodMode === 'all_time' ? null : parseRangeStart(dateFrom);
-    const toDate = periodMode === 'all_time' ? null : parseRangeEnd(dateTo);
-    const headers = [
-      { key: 'date', label: 'Date', value: s => formatDateTime(s.created_at) },
-      { key: 'branch', label: 'Branch', value: s => branchLabel(s) },
-      { key: 'seller', label: 'Seller', value: s => s.sellerName || '' },
-      { key: 'invoice', label: 'Invoice', value: s => s.invoiceSerial || '' },
-      { key: 'items', label: 'Items', value: s => s.items.map(i => `${i.name}${i.brand ? ` (${i.brand})` : ''}x${i.qty}`).join('; ') },
-      { key: 'total', label: 'Sale Total', value: s => formatCurrency(getSaleDisplayTotal(s), settings) },
-      ...(canViewCost ? [{ key: 'cost', label: 'Cost Price', value: s => formatCurrency(getSaleBookedCost(s), settings) }] : []),
-      ...(canViewProfit ? [{ key: 'profit', label: 'Profit', value: s => formatCurrency(getSaleBookedProfit(s), settings) }] : []),
-      { key: 'paid', label: 'Collected In Period', value: s => maskRevenue(getSaleRangeTotals(s, fromDate, toDate).revenue) },
-      { key: 'remaining', label: 'Remaining', value: s => maskRevenue(Number(s.outstandingTotal || s.outstandingBalance || 0)) },
-      { key: 'status', label: 'Status', value: s => getSaleSettlementStatus(s) }
-    ];
-    exportTablePdf('Sales', headers, filteredSales);
+  }, [branchLabel, canViewCost, canViewProfit, canViewRevenue, dateFrom, dateTo, periodMode, productBrandById, settings]);
+  useEffect(() => {
+    setExportFieldKeys((prev) => {
+      const allowed = exportHeaders.map((header) => header.key);
+      const allowedSet = new Set(allowed);
+      const source = Array.isArray(prev) && prev.length > 0
+        ? prev
+        : ['date', 'branch', 'seller', 'invoice', 'customer', 'brands', 'items', 'total', 'cost', 'profit', 'paid', 'remaining', 'status'];
+      const filtered = source.filter((key) => allowedSet.has(key));
+      return filtered.length > 0 ? filtered : allowed;
+    });
+  }, [exportHeaders]);
+  useEffect(() => {
+    if (!exportFieldKeys.length) return;
+    try { localStorage.setItem('ptsales.salesExportFields', JSON.stringify(exportFieldKeys)); } catch {}
+  }, [exportFieldKeys]);
+  const selectedExportHeaders = useMemo(() => {
+    const selected = new Set(exportFieldKeys);
+    return exportHeaders.filter((header) => selected.has(header.key));
+  }, [exportFieldKeys, exportHeaders]);
+  function exportSales(format) {
+    if (selectedExportHeaders.length === 0) {
+      toast.show('Select at least one field to export', { type: 'error' });
+      return;
+    }
+    const headers = selectedExportHeaders.map((header) => ({
+      key: header.key,
+      label: header.label,
+      value: format === 'pdf' ? header.pdf : header.csv
+    }));
+    if (format === 'csv') {
+      exportCsv('sales.csv', headers, filteredSales);
+      setExportOpen(false);
+      return;
+    }
+    exportTablePdf('Sales', headers, filteredSales, {
+      orientation: headers.length > 8 ? 'landscape' : 'portrait'
+    });
+    setExportOpen(false);
   }
   function maskRevenue(value) {
     return canViewRevenue ? formatCurrency(value, settings) : '***';
@@ -907,8 +972,7 @@ function SalesPage() {
       <div className="sales-table-meta">
         <div className="sales-results-note">Showing {currentPageSales.length} of {filteredSales.length} sales</div>
         <div className="sales-actions-row">
-          <button className="btn btn-secondary" onClick={onExportCsv}>Export CSV</button>
-          <button className="btn btn-secondary" onClick={onExportPdf}>Export PDF</button>
+          <button className="btn btn-secondary" onClick={() => setExportOpen(true)}>Export</button>
         </div>
       </div>
       <div className="table-wrap">
@@ -1044,6 +1108,62 @@ function SalesPage() {
       </div>
       </div>
       </>
+      )}
+      {exportOpen && (
+        <Modal
+          title="Export Sales"
+          variant="light"
+          onClose={() => setExportOpen(false)}
+          footer={(
+            <>
+              <button className="btn" onClick={() => setExportOpen(false)}>Cancel</button>
+              <button className="btn btn-primary" onClick={() => exportSales(exportFormat)}>Export</button>
+            </>
+          )}
+        >
+          <div style={{ display: 'grid', gap: 14 }}>
+            <label>
+              <div className="field-label">Format</div>
+              <select className="select" value={exportFormat} onChange={(event) => setExportFormat(event.target.value)}>
+                <option value="csv">CSV</option>
+                <option value="pdf">PDF</option>
+              </select>
+            </label>
+            <div className="card" style={{ padding: 12, display: 'grid', gap: 10, background: '#fff', boxShadow: 'none' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <strong>Fields To Export</strong>
+                <div style={{ display: 'inline-flex', gap: 6 }}>
+                  <button type="button" className="btn" onClick={() => setExportFieldKeys(exportHeaders.map((header) => header.key))}>Select All</button>
+                  <button type="button" className="btn" onClick={() => setExportFieldKeys([])}>Clear</button>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+                {exportHeaders.map((header) => (
+                  <label key={header.key} style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                    <input
+                      type="checkbox"
+                      checked={exportFieldKeys.includes(header.key)}
+                      onChange={(event) => {
+                        setExportFieldKeys((prev) => {
+                          const next = new Set(prev);
+                          if (event.target.checked) next.add(header.key);
+                          else next.delete(header.key);
+                          return exportHeaders.map((item) => item.key).filter((key) => next.has(key));
+                        });
+                      }}
+                    />
+                    <span>{header.label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className="card" style={{ padding: 12, display: 'grid', gap: 6, background: '#f8fafc', boxShadow: 'none' }}>
+              <div><strong>Period:</strong> {periodMode === 'all_time' ? 'All Time' : `${dateFrom || 'Start'} to ${dateTo || 'End'}`}</div>
+              <div><strong>Rows To Export:</strong> {filteredSales.length}</div>
+              <div><strong>Selected Fields:</strong> {selectedExportHeaders.length}</div>
+            </div>
+          </div>
+        </Modal>
       )}
       {editingSale && (
         <Modal
