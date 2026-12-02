@@ -234,11 +234,16 @@ r.post('/start-renewal-payment', async (req, res) => {
   if (!paymentConfig.enabledGateways.includes(provider)) {
     return res.status(403).json({ error: 'That payment gateway is disabled by superadmin' });
   }
-  const checkout = provider === 'paypal'
-    ? await createPayPalRenewalPayment(info, req.body || {})
-    : provider === 'paystack'
-      ? await createPaystackRenewalPayment(info, req.body || {})
-      : await createDpoRenewalPayment(info, req.body || {});
+  let checkout;
+  try {
+    checkout = provider === 'paypal'
+      ? await createPayPalRenewalPayment(info, req.body || {})
+      : provider === 'paystack'
+        ? await createPaystackRenewalPayment(info, req.body || {})
+        : await createDpoRenewalPayment(info, req.body || {});
+  } catch (error) {
+    return res.status(502).json({ error: error?.message || 'Payment provider did not respond' });
+  }
   res.json({
     ok: true,
     ...checkout,

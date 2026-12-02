@@ -490,6 +490,8 @@ r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], 'add_sales'), async
   let customerCode = String(payload.customerCode || '').trim();
   let customerName = String(payload.customerName || '').trim();
   let customerPhone = String(payload.customerPhone || '').trim();
+  let customerAddress = String(payload.customerAddress || '').trim();
+  let customerBusinessAddress = String(payload.customerBusinessAddress || '').trim();
   let customerDoc = null;
   const invoiceCounterField = posType === 'wholesale'
     ? 'data.nextWholesaleInvoiceNumber'
@@ -520,11 +522,15 @@ r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], 'add_sales'), async
     customerCode = String(cust.customerCode || customerCode || '');
     customerName = String(cust.name || customerName || '');
     customerPhone = String(cust.phone || customerPhone || '');
+    customerAddress = String(cust.address || customerAddress || '').trim();
+    customerBusinessAddress = String(cust.businessAddress || customerBusinessAddress || '').trim();
   } else {
     customerId = '';
     customerCode = '';
     customerName = '';
     customerPhone = '';
+    customerAddress = '';
+    customerBusinessAddress = '';
   }
 
   const branchCode = branchRow?.code || branchId;
@@ -1037,6 +1043,8 @@ r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], 'add_sales'), async
       customerCode: customerCode || undefined,
       customerName: customerName || undefined,
       customerPhone: customerPhone || undefined,
+      customerAddress: customerAddress || '',
+      customerBusinessAddress: customerBusinessAddress || '',
       subtotal,
       discount,
       tax,

@@ -126,14 +126,24 @@ async function resolveScope(req) {
 async function uploadAllocationProofs(values = [], req) {
   const allocations = Array.isArray(values) ? values : [];
   const tenantId = String(req.user?.tenantId || req.tenantId || 'master').trim();
-  return Promise.all(allocations.map(async (item, index) => ({
-    ...(item || {}),
-    proofImage: await uploadMediaString(item?.proofImage, {
-      tenantId,
-      folder: 'cash-reconciliation-proofs',
-      originalName: item?.proofName || `proof-${index + 1}`
-    })
-  })));
+  return Promise.all(allocations.map(async (item, index) => {
+    const original = normalizeString(item?.proofImage);
+    try {
+      const proofImage = await uploadMediaString(original, {
+        tenantId,
+        folder: 'cash-reconciliation-proofs',
+        originalName: item?.proofName || `proof-${index + 1}`
+      });
+      return { ...(item || {}), proofImage };
+    } catch (error) {
+      if (original.startsWith('data:image/') && original.length <= 1500000) {
+        return { ...(item || {}), proofImage: original };
+      }
+      const err = new Error('Deposit proof could not be saved because file storage is unavailable. Use a smaller image and try again.');
+      err.status = 503;
+      throw err;
+    }
+  }));
 }
 
 async function resolveRequestedBranchIds(req, scope) {
@@ -391,7 +401,12 @@ r.post('/', requireRoleOrPerm(['Admin', 'Manager', 'Cashier'], ['add_finance_rec
       paymentMap.set(paymentMethod, (paymentMap.get(paymentMethod) || 0) + Number(amount || 0));
     });
   });
-  const uploadedAllocations = await uploadAllocationProofs(req.body?.allocations, req);
+  let uploadedAllocations;
+  try {
+    uploadedAllocations = await uploadAllocationProofs(req.body?.allocations, req);
+  } catch (error) {
+    return res.status(error.status || 503).json({ error: error.message || 'Deposit proof could not be saved' });
+  }
   const allocations = uploadedAllocations.map((item) => ({
     accountId: normalizeString(item.accountId),
     paymentMethod: normalizeString(item.paymentMethod || 'cash').toLowerCase() || 'cash',

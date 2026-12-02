@@ -19,6 +19,17 @@ export function getMobileMoneyNetworks(countryCode) {
   return MOBILE_MONEY_NETWORKS[normalizeCountryCode(countryCode)] || [];
 }
 
+function fetchWithTimeout(url, options = {}, timeoutMs = 20000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, { ...options, signal: controller.signal })
+    .catch((error) => {
+      if (error?.name === 'AbortError') throw new Error('Payment provider did not respond. Try again in a moment.');
+      throw error;
+    })
+    .finally(() => clearTimeout(timer));
+}
+
 export async function getTenantRenewalInfo(conn, tenantDoc) {
   const Settings = SettingsModelFor(conn);
   const settings = await Settings.findOne({ key: 'default' }).lean();
@@ -295,7 +306,7 @@ async function getPayPalAccessToken() {
   const clientSecret = String(process.env.PAYPAL_CLIENT_SECRET || '').trim();
   if (!clientId || !clientSecret) throw new Error('PayPal is not configured yet');
   const auth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
-  const response = await fetch(`${getPayPalBaseUrl()}/v1/oauth2/token`, {
+  const response = await fetchWithTimeout(`${getPayPalBaseUrl()}/v1/oauth2/token`, {
     method: 'POST',
     headers: {
       Authorization: `Basic ${auth}`,
@@ -380,7 +391,7 @@ export async function createDpoRenewalPayment(info, payload = {}) {
   <customerCountry>${xmlEscape(info.billingCountry || 'GH')}</customerCountry>
   <customerZip>00000</customerZip>
 </API3G>`;
-  const response = await fetch(apiUrl, {
+  const response = await fetchWithTimeout(apiUrl, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/xml'
@@ -411,7 +422,7 @@ export async function createPayPalRenewalPayment(info, payload = {}) {
   const redirectUrl = resolveRenewalRedirectUrl(payload);
   if (!redirectUrl) throw new Error('Missing renewal payment redirect URL');
   const accessToken = await getPayPalAccessToken();
-  const response = await fetch(`${getPayPalBaseUrl()}/v2/checkout/orders`, {
+  const response = await fetchWithTimeout(`${getPayPalBaseUrl()}/v2/checkout/orders`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -483,7 +494,7 @@ export async function createPaystackRenewalPayment(info, payload = {}) {
   if (method === 'mobile_money' && (!mobileMoney?.phone || !mobileMoney?.provider)) {
     throw new Error('Phone number and mobile network are required for mobile money payment');
   }
-  const response = await fetch(`${getPaystackBaseUrl()}/transaction/initialize`, {
+  const response = await fetchWithTimeout(`${getPaystackBaseUrl()}/transaction/initialize`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${secretKey}`,
@@ -537,7 +548,7 @@ export async function verifyDpoRenewalPayment(masterConn, tenantConn, tenantDoc,
   <Request>verifyToken</Request>
   <TransactionToken>${xmlEscape(transactionToken)}</TransactionToken>
 </API3G>`;
-  const response = await fetch(apiUrl, {
+  const response = await fetchWithTimeout(apiUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/xml' },
     body: verifyXml
@@ -584,7 +595,7 @@ export async function verifyPayPalRenewalPayment(masterConn, tenantConn, tenantD
     return buildAppliedRenewalResult(existing, meta.months, amount);
   }
   const accessToken = await getPayPalAccessToken();
-  const captureResponse = await fetch(`${getPayPalBaseUrl()}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`, {
+  const captureResponse = await fetchWithTimeout(`${getPayPalBaseUrl()}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -634,7 +645,7 @@ export async function verifyPaystackRenewalPayment(masterConn, tenantConn, tenan
   }
   const secretKey = String(process.env.PAYSTACK_SECRET_KEY || '').trim();
   if (!secretKey) throw new Error('Paystack is not configured yet');
-  const response = await fetch(`${getPaystackBaseUrl()}/transaction/verify/${encodeURIComponent(reference)}`, {
+  const response = await fetchWithTimeout(`${getPaystackBaseUrl()}/transaction/verify/${encodeURIComponent(reference)}`, {
     headers: {
       Authorization: `Bearer ${secretKey}`
     }
@@ -718,7 +729,7 @@ export async function createDpoLimitUpgradePayment(info, payload = {}) {
   <customerCountry>${xmlEscape(info.billingCountry || 'GH')}</customerCountry>
   <customerZip>00000</customerZip>
 </API3G>`;
-  const response = await fetch(apiUrl, {
+  const response = await fetchWithTimeout(apiUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/xml' },
     body: requestXml
@@ -752,7 +763,7 @@ export async function createPayPalLimitUpgradePayment(info, payload = {}) {
   const redirectUrl = resolveLimitUpgradeRedirectUrl(payload);
   if (!redirectUrl) throw new Error('Missing tenant limit payment redirect URL');
   const accessToken = await getPayPalAccessToken();
-  const response = await fetch(`${getPayPalBaseUrl()}/v2/checkout/orders`, {
+  const response = await fetchWithTimeout(`${getPayPalBaseUrl()}/v2/checkout/orders`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -829,7 +840,7 @@ export async function createPaystackLimitUpgradePayment(info, payload = {}) {
   if (method === 'mobile_money' && (!mobileMoney?.phone || !mobileMoney?.provider)) {
     throw new Error('Phone number and mobile network are required for mobile money payment');
   }
-  const response = await fetch(`${getPaystackBaseUrl()}/transaction/initialize`, {
+  const response = await fetchWithTimeout(`${getPaystackBaseUrl()}/transaction/initialize`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${secretKey}`,
@@ -956,7 +967,7 @@ export async function verifyDpoLimitUpgradePayment(masterConn, tenantDoc, transa
   <Request>verifyToken</Request>
   <TransactionToken>${xmlEscape(transactionToken)}</TransactionToken>
 </API3G>`;
-  const response = await fetch(apiUrl, {
+  const response = await fetchWithTimeout(apiUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/xml' },
     body: verifyXml
@@ -983,7 +994,7 @@ export async function verifyDpoLimitUpgradePayment(masterConn, tenantDoc, transa
 
 export async function verifyPayPalLimitUpgradePayment(masterConn, tenantDoc, orderId, txRef) {
   const accessToken = await getPayPalAccessToken();
-  const captureResponse = await fetch(`${getPayPalBaseUrl()}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`, {
+  const captureResponse = await fetchWithTimeout(`${getPayPalBaseUrl()}/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${accessToken}`,
@@ -1014,7 +1025,7 @@ export async function verifyPayPalLimitUpgradePayment(masterConn, tenantDoc, ord
 export async function verifyPaystackLimitUpgradePayment(masterConn, tenantDoc, reference) {
   const secretKey = String(process.env.PAYSTACK_SECRET_KEY || '').trim();
   if (!secretKey) throw new Error('Paystack is not configured yet');
-  const response = await fetch(`${getPaystackBaseUrl()}/transaction/verify/${encodeURIComponent(reference)}`, {
+  const response = await fetchWithTimeout(`${getPaystackBaseUrl()}/transaction/verify/${encodeURIComponent(reference)}`, {
     headers: {
       Authorization: `Bearer ${secretKey}`
     }

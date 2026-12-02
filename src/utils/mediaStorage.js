@@ -134,6 +134,26 @@ async function withStorageRetry(work) {
   throw lastError || new Error('Media upload failed');
 }
 
+const MEDIA_STORAGE_TIMEOUT_MS = 12000;
+
+function withMediaTimeout(work, label = 'Media storage') {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`${label} did not respond`));
+    }, MEDIA_STORAGE_TIMEOUT_MS);
+    Promise.resolve()
+      .then(work)
+      .then((result) => {
+        clearTimeout(timer);
+        resolve(result);
+      })
+      .catch((error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
+  });
+}
+
 function getStorageClient() {
   if (storageClient) return storageClient;
   if (!isMediaStorageConfigured()) {
@@ -141,7 +161,9 @@ function getStorageClient() {
   }
   storageClient = new Storage({
     projectId: getProjectId(),
-    credentials: getCredentials()
+    credentials: getCredentials(),
+    timeout: MEDIA_STORAGE_TIMEOUT_MS,
+    retryOptions: { autoRetry: false, maxRetries: 0 }
   });
   return storageClient;
 }
@@ -191,7 +213,7 @@ function buildObjectPath({
 async function buildSignedReadUrl(objectPath = '') {
   const safeObjectPath = trimString(objectPath);
   if (!safeObjectPath) return '';
-  const [signedUrl] = await withStorageRetry(async () => {
+  const [signedUrl] = await withStorageRetry(async () => withMediaTimeout(() => {
     const bucket = getStorageClient().bucket(getBucketName());
     const file = bucket.file(safeObjectPath);
     return file.getSignedUrl({
@@ -199,7 +221,7 @@ async function buildSignedReadUrl(objectPath = '') {
       action: 'read',
       expires: getSignedUrlExpiry()
     });
-  });
+  }, 'Media storage'));
   return signedUrl;
 }
 
@@ -232,17 +254,18 @@ export async function uploadMediaString(value, options = {}) {
     originalName: options.originalName,
     mimeType
   });
-  await withStorageRetry(async () => {
+  await withStorageRetry(async () => withMediaTimeout(async () => {
     const bucket = getStorageClient().bucket(getBucketName());
     const file = bucket.file(objectPath);
     await file.save(buffer, {
       resumable: false,
+      timeout: MEDIA_STORAGE_TIMEOUT_MS,
       metadata: {
         contentType: mimeType,
         cacheControl: 'public, max-age=31536000, immutable'
       }
     });
-  });
+  }, 'Media upload'));
   return buildSignedReadUrl(objectPath);
 }
 

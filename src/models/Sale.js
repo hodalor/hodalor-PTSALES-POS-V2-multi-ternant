@@ -37,6 +37,8 @@ const SaleSchema = new mongoose.Schema({
   customerCode: { type: String, index: true },
   customerName: { type: String },
   customerPhone: { type: String },
+  customerAddress: { type: String, default: '' },
+  customerBusinessAddress: { type: String, default: '' },
   items: { type: [SaleItemSchema], default: [] },
   subtotal: { type: Number, default: 0 },
   discount: { type: Number, default: 0 },

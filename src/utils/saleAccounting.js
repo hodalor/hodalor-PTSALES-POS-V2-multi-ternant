@@ -391,13 +391,25 @@ export async function listRecognizedSalesTotalsByDay(branchIds = [], start, end,
     status: 'approved',
     approved_at: { $gte: start, $lte: end }
   }).lean();
-  const regularRows = await Sale.find({
-    branchId: { $in: normalizedBranchIds },
-    $or: [
-      { created_at: { $gte: start, $lte: end } },
-      { creditSaleId: { $exists: true, $ne: '' } }
-    ]
-  }).lean();
+  const saleFields = 'branchId created_at saleCapturedAt recordedAt creditMode creditSaleId creditDueDate creditBalance creditAmountPaidNow posType inventoryType total costTotal profitTotal payment_methods';
+  const [datedRows, creditRows] = await Promise.all([
+    Sale.find({
+      branchId: { $in: normalizedBranchIds },
+      created_at: { $gte: start, $lte: end }
+    }).select(saleFields).lean(),
+    Sale.find({
+      branchId: { $in: normalizedBranchIds },
+      creditSaleId: { $exists: true, $ne: '' }
+    }).select(saleFields).lean()
+  ]);
+  const regularRows = [];
+  const seenRegularIds = new Set();
+  [...datedRows, ...creditRows].forEach((row) => {
+    const key = toId(row?._id);
+    if (!key || seenRegularIds.has(key)) return;
+    seenRegularIds.add(key);
+    regularRows.push(row);
+  });
   const seenSaleIds = new Set(regularRows.map((row) => toId(row?._id)).filter(Boolean));
   const periodSaleIds = Array.from(seenSaleIds);
   // Also load refunds for sales created in-window even if approved later, so pending deposit
@@ -421,7 +433,7 @@ export async function listRecognizedSalesTotalsByDay(branchIds = [], start, end,
       .filter((saleId) => saleId && !seenSaleIds.has(saleId) && isMongoId(saleId))
   ));
   const refundLinkedRows = missingRefundSaleIds.length > 0
-    ? await Sale.find({ _id: { $in: missingRefundSaleIds } }).lean()
+    ? await Sale.find({ _id: { $in: missingRefundSaleIds } }).select(saleFields).lean()
     : [];
   const rowsById = new Map();
   [...regularRows, ...refundLinkedRows].forEach((row) => {
