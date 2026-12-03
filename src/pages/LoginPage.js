@@ -561,7 +561,7 @@ function LoginPage() {
     let landing = '/login';
     let user = null;
     try {
-      const resp = await doServerLogin(name, pin);
+      const resp = await doServerLogin(String(name || '').replace(/\s+/g, ' ').trim(), String(pin || '').trim());
       role = resp.role;
       grants = Array.isArray(resp.grants) ? resp.grants : [];
       user = resp.user;

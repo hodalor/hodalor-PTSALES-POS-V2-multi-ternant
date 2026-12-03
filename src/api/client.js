@@ -105,7 +105,7 @@ export async function fetchJson(path, opts = {}) {
   let roleHeader = {};
   let tokenPayload = null;
   try {
-    const token = localStorage.getItem('ptSales:authToken');
+    const token = opts.skipAuth ? '' : localStorage.getItem('ptSales:authToken');
     tokenPayload = readJwtPayload(token);
     const tenantId = tokenPayload?.tenantId || localStorage.getItem('ptSales:tenantId') || '';
     if (tenantId) roleHeader['X-Tenant-Id'] = String(tenantId);
@@ -121,7 +121,7 @@ export async function fetchJson(path, opts = {}) {
   } catch {}
   let authHeader = {};
   try {
-    const token = localStorage.getItem('ptSales:authToken');
+    const token = opts.skipAuth ? '' : localStorage.getItem('ptSales:authToken');
     if (token) authHeader['Authorization'] = `Bearer ${token}`;
   } catch {}
   let res;

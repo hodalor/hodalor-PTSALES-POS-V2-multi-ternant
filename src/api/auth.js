@@ -3,7 +3,8 @@ import { fetchJson } from './client';
 export function login(payload) {
   return fetchJson('/api/auth/login', {
     method: 'POST',
-    body: JSON.stringify(payload)
+    body: JSON.stringify(payload),
+    skipAuth: true
   });
 }
 
