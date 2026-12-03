@@ -5,6 +5,9 @@ function readTenantId(req) {
   const bodyTenantId = req.body && typeof req.body === 'object' ? req.body.tenantId : '';
   const headerTenantId = req.header('x-tenant-id') || req.header('X-Tenant-Id') || '';
   const queryTenantId = req.query?.tenantId || '';
+  const path = String(req.path || '');
+  const typedTenantWins = path === '/api/auth/login' || path === '/api/auth/activate-subscription';
+  if (typedTenantWins) return normalizeTenantId(bodyTenantId || headerTenantId || queryTenantId || 'master');
   return normalizeTenantId(req.user?.tenantId || bodyTenantId || headerTenantId || queryTenantId || 'master');
 }
 

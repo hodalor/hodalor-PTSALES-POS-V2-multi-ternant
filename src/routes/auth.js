@@ -67,9 +67,11 @@ function toLanding(role) {
 }
 
 r.post('/login', async (req, res) => {
-  const { username, pin, tenantId } = req.body || {};
+  const username = String(req.body?.username || '').replace(/\s+/g, ' ').trim();
+  const pin = String(req.body?.pin || '').trim();
+  const tenantId = req.body?.tenantId;
   const loginTenantId = String(req.tenantId || tenantId || 'master').trim() || 'master';
-  if (!username || !/^\d{4,6}$/.test(String(pin || '')) || !loginTenantId) return res.status(400).json({ error: 'Invalid input' });
+  if (!username || !/^\d{4,6}$/.test(pin) || !loginTenantId) return res.status(400).json({ error: 'Invalid input' });
   const User = UserModelFor(req.db);
   const Settings = SettingsModelFor(req.db);
   let meta = null;
@@ -82,9 +84,13 @@ r.post('/login', async (req, res) => {
       return res.status(403).json({ error: 'Subscription expired' });
     }
   }
-  const u = await User.findOne({ name: username });
+  let u = await User.findOne({ name: username });
+  if (!u) {
+    const exactName = new RegExp(`^${username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i');
+    u = await User.findOne({ name: exactName });
+  }
   if (!u || !u.active) return res.status(401).json({ error: 'Invalid credentials' });
-  const ok = await verifyPin(String(pin), u.pinHash);
+  const ok = await verifyPin(pin, u.pinHash);
   if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
   const normalizedRole = normalizeTenantScopedRole(u.role, loginTenantId);
   const secret = process.env.JWT_SECRET || '';
