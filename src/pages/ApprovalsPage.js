@@ -218,8 +218,8 @@ function ApprovalsPage() {
       return grants.includes('approve_retail_director');
     }
     if (['superadmin', 'admin', 'manager'].includes(roleLower)) return true;
-    if (normalizedArea === 'warehouse') return grants.includes('approve_warehouse_manager') || grants.includes('approve_transfers');
-    if (normalizedArea === 'distribution') return grants.includes('approve_distribution_manager') || grants.includes('approve_transfers');
+    if (normalizedArea === 'warehouse') return grants.includes('approve_warehouse_manager');
+    if (normalizedArea === 'distribution') return grants.includes('approve_distribution_manager');
     return grants.includes('approve_retail_manager') || grants.includes('approve_transfers');
   }, [grants, roleLower]);
 
@@ -394,11 +394,13 @@ function ApprovalsPage() {
     if (String(selectedRow?.referenceModel || '') !== 'WholesaleOperation') return false;
     const stage = String(selectedRow?.status || '').toLowerCase();
     if (!['pending_director', 'pending_manager'].includes(stage)) return false;
-    const candidateAreas = Array.from(new Set([
+    const isTransfer = String(selectedRow?.operationType || '').toLowerCase() === 'transfer';
+    const destinationArea = String(selectedRow?.toInventoryType || selectedRow?.operationArea || '').toLowerCase();
+    const candidateAreas = (isTransfer ? [destinationArea] : [
       String(selectedRow?.operationArea || '').toLowerCase(),
       String(selectedRow?.fromInventoryType || '').toLowerCase(),
       String(selectedRow?.toInventoryType || '').toLowerCase()
-    ].filter(Boolean).map((area) => area === 'wholesale' ? 'distribution' : area)));
+    ]).filter(Boolean).map((area) => area === 'wholesale' ? 'distribution' : area);
     const canStage = candidateAreas.some((area) => canApproveAreaStage(area, stage === 'pending_director' ? 'director' : 'manager'));
     if (!canStage) return false;
     if (stage === 'pending_manager') {

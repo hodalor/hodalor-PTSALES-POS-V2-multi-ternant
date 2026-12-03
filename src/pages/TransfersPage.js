@@ -193,9 +193,9 @@ function TransfersPage() {
     }
     const toInventory = String(row?.toInventoryType || inventoryTypeForBranch(row?.to) || 'retail').toLowerCase();
     const hasManagerGrant = toInventory === 'warehouse'
-      ? (has('approve_warehouse_manager') || has('approve_transfers'))
+      ? has('approve_warehouse_manager')
       : toInventory === 'wholesale'
-        ? (has('approve_distribution_manager') || has('approve_transfers'))
+        ? has('approve_distribution_manager')
         : (has('approve_retail_manager') || has('approve_transfers'));
     return hasManagerGrant && canCompleteManagerStageAsActor({ name: auth.user?.name, role: auth.role }, directorApproverNameFromRow(row));
   }, [auth.role, auth.user?.name, has, inventoryTypeForBranch, roleLower]);

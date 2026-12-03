@@ -276,8 +276,7 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
   const canDirectorApprove = roleLower === 'superadmin' || roleLower === 'admin' || roleLower === 'director'
     || (normalizedArea === 'warehouse' ? grants.includes('approve_warehouse_director') : grants.includes('approve_distribution_director'));
   const canManagerApprove = roleLower === 'superadmin' || roleLower === 'admin' || roleLower === 'manager'
-    || (normalizedArea === 'warehouse' ? grants.includes('approve_warehouse_manager') : grants.includes('approve_distribution_manager'))
-    || grants.includes('approve_transfers');
+    || (normalizedArea === 'warehouse' ? grants.includes('approve_warehouse_manager') : grants.includes('approve_distribution_manager'));
   const canViewCost = roleLower === 'superadmin' || roleLower === 'admin' || grants.includes('view_profit') || grants.includes('view_financials');
   const canCreateRequest = useMemo(() => {
     if (roleLower === 'superadmin' || roleLower === 'admin') return true;
