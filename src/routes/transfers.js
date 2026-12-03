@@ -22,8 +22,8 @@ function canManagerApproveRetail(user, approvalArea = 'retail') {
   const role = String(user?.role || '').toLowerCase();
   const grants = Array.isArray(user?.grants) ? user.grants : [];
   if (['superadmin', 'admin', 'manager'].includes(role)) return true;
-  if (approvalArea === 'warehouse') return grants.includes('approve_warehouse_manager') || grants.includes('approve_transfers');
-  if (approvalArea === 'wholesale') return grants.includes('approve_distribution_manager') || grants.includes('approve_transfers');
+  if (approvalArea === 'warehouse') return grants.includes('approve_warehouse_manager');
+  if (approvalArea === 'wholesale') return grants.includes('approve_distribution_manager');
   return grants.includes('approve_retail_manager') || grants.includes('approve_transfers');
 }
 
@@ -146,7 +146,17 @@ r.post('/requests', requireRoleOrPerm(['Admin','Manager','Inventory Staff'], 'ad
   res.json(doc);
 });
 
-r.post('/approve', requireRoleOrPerm(['Admin','Manager','Director'], ['approve_transfers', 'approve_retail_director', 'approve_retail_manager']), async (req, res) => {
+const TRANSFER_APPROVAL_GRANTS = [
+  'approve_transfers',
+  'approve_retail_director',
+  'approve_retail_manager',
+  'approve_distribution_director',
+  'approve_distribution_manager',
+  'approve_warehouse_director',
+  'approve_warehouse_manager'
+];
+
+r.post('/approve', requireRoleOrPerm(['Admin','Manager','Director'], TRANSFER_APPROVAL_GRANTS), async (req, res) => {
   const { id, approverName, approverRole, remark, items: reviewedItems } = req.body || {};
   if (!remark || !String(remark).trim()) return res.status(400).json({ error: 'Approval remark required' });
   const key = String(id || '');
@@ -289,7 +299,7 @@ r.post('/approve', requireRoleOrPerm(['Admin','Manager','Director'], ['approve_t
   res.json(tr);
 });
 
-r.post('/reject', requireRoleOrPerm(['Admin','Manager','Director'], ['approve_transfers', 'approve_retail_director', 'approve_retail_manager']), async (req, res) => {
+r.post('/reject', requireRoleOrPerm(['Admin','Manager','Director'], TRANSFER_APPROVAL_GRANTS), async (req, res) => {
   const { id, approverName, approverRole, remark } = req.body || {};
   if (!remark || !String(remark).trim()) return res.status(400).json({ error: 'Rejection remark required' });
   const key = String(id || '');

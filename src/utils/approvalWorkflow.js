@@ -82,32 +82,24 @@ function normalizeApprovalInventoryArea(value = '') {
   return 'wholesale';
 }
 
+function transferDestinationArea(operation = null) {
+  return normalizeApprovalInventoryArea(operation?.toInventoryType || operation?.operationArea || 'wholesale');
+}
+
 export function canApproveWholesaleOperationDirector(user, operation = null) {
   if (hasDirectorRole(user)) return true;
   if (!operation || String(operation?.operationType || '').toLowerCase() !== 'transfer') {
     return canApproveAreaDirector(user, normalizeApprovalInventoryArea(operation?.operationArea || 'wholesale'));
   }
-  const candidateAreas = new Set([
-    normalizeApprovalInventoryArea(operation?.operationArea || 'wholesale'),
-    normalizeApprovalInventoryArea(operation?.fromInventoryType || operation?.operationArea || 'wholesale'),
-    normalizeApprovalInventoryArea(operation?.toInventoryType || operation?.operationArea || 'wholesale')
-  ]);
-  return Array.from(candidateAreas).some((area) => canApproveAreaDirector(user, area));
+  return canApproveAreaDirector(user, transferDestinationArea(operation));
 }
 
 export function canApproveWholesaleOperationManager(user, operation = null) {
   if (hasManagerRole(user)) return true;
-  const grants = userGrants(user);
   if (!operation || String(operation?.operationType || '').toLowerCase() !== 'transfer') {
     return canApproveAreaManager(user, normalizeApprovalInventoryArea(operation?.operationArea || 'wholesale'));
   }
-  if (grants.includes('approve_transfers')) return true;
-  const candidateAreas = new Set([
-    normalizeApprovalInventoryArea(operation?.operationArea || 'wholesale'),
-    normalizeApprovalInventoryArea(operation?.fromInventoryType || operation?.operationArea || 'wholesale'),
-    normalizeApprovalInventoryArea(operation?.toInventoryType || operation?.operationArea || 'wholesale')
-  ]);
-  return Array.from(candidateAreas).some((area) => canApproveAreaManager(user, area));
+  return canApproveAreaManager(user, transferDestinationArea(operation));
 }
 
 export function canCompleteManagerStageAsActor(user, directorApproverName = '') {
