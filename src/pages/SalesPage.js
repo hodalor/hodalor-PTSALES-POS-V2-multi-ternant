@@ -161,16 +161,54 @@ function getSaleTypeLabel(sale) {
       : 'Retail';
 }
 
+function getSaleItemSearchText(item, productBrandById) {
+  return [
+    String(item?.name || ''),
+    String(item?.spec || ''),
+    String(item?.sku || ''),
+    String(item?.brand || ''),
+    String(productBrandById.get(String(item?.productId || '')) || '')
+  ].join(' ');
+}
+
 function getSaleItemsSearchText(sale, productBrandById) {
   return Array.isArray(sale?.items)
-    ? sale.items.map((item) => [
-        String(item?.name || ''),
-        String(item?.spec || ''),
-        String(item?.sku || ''),
-        String(item?.brand || ''),
-        String(productBrandById.get(String(item?.productId || '')) || '')
-      ].join(' ')).join(' ')
+    ? sale.items.map((item) => getSaleItemSearchText(item, productBrandById)).join(' ')
     : '';
+}
+
+function getMatchingSaleItems(sale, productQuery, productBrandById) {
+  const items = Array.isArray(sale?.items) ? sale.items : [];
+  const query = String(productQuery || '').trim().toLowerCase();
+  if (!query) return items;
+  return items.filter((item) => getSaleItemSearchText(item, productBrandById).toLowerCase().includes(query));
+}
+
+function getSaleLineAmount(item) {
+  return (Number(item?.price) || 0) * (Number(item?.qty) || 0);
+}
+
+function getSaleLineCost(item) {
+  return (Number(item?.costPrice) || 0) * (Number(item?.qty) || 0);
+}
+
+function getMatchingProductTotals(sale, productQuery, productBrandById) {
+  const matching = getMatchingSaleItems(sale, productQuery, productBrandById);
+  const qty = matching.reduce((sum, item) => sum + (Number(item?.qty) || 0), 0);
+  const lineAmount = matching.reduce((sum, item) => sum + getSaleLineAmount(item), 0);
+  const cost = matching.reduce((sum, item) => sum + getSaleLineCost(item), 0);
+  const allItems = Array.isArray(sale?.items) ? sale.items : [];
+  const allAmount = allItems.reduce((sum, item) => sum + getSaleLineAmount(item), 0);
+  const charged = getSaleDisplayTotal(sale);
+  const share = allAmount > 0 ? lineAmount / allAmount : (matching.length > 0 && allItems.length === matching.length ? 1 : 0);
+  const amount = allAmount > 0 ? charged * share : lineAmount;
+  return {
+    qty,
+    amount,
+    cost,
+    profit: amount - cost,
+    creditOut: Number(sale?.outstandingTotal || sale?.outstandingBalance || 0) * (allAmount > 0 ? share : 0)
+  };
 }
 
 function SalesPage() {
@@ -396,15 +434,29 @@ function SalesPage() {
     const summarySales = filteredSales.filter((sale) => !getSaleRefundBadge(sale, approvedRefundInfoMap));
     const fromDate = periodMode === 'all_time' ? null : parseRangeStart(dateFrom);
     const toDate = periodMode === 'all_time' ? null : parseRangeEnd(dateTo);
-    const totalRevenue = summarySales.reduce((sum, sale) => sum + getSaleRangeTotals(sale, fromDate, toDate).revenue, 0);
-    const totalProfit = summarySales.reduce((sum, sale) => sum + getSaleRangeTotals(sale, fromDate, toDate).profit, 0);
-    const totalCost = summarySales.reduce((sum, sale) => sum + getSaleBookedCost(sale), 0);
-    const itemsSold = summarySales.reduce((sum, sale) => sum + (Array.isArray(sale.items) ? sale.items.reduce((acc, item) => acc + (Number(item.qty) || 0), 0) : 0), 0);
+    const productQuery = String(productSearchTerm || '').trim();
+    const productTotals = productQuery
+      ? summarySales.map((sale) => getMatchingProductTotals(sale, productQuery, productBrandById))
+      : [];
+    const totalRevenue = productQuery
+      ? productTotals.reduce((sum, row) => sum + row.amount, 0)
+      : summarySales.reduce((sum, sale) => sum + getSaleRangeTotals(sale, fromDate, toDate).revenue, 0);
+    const totalProfit = productQuery
+      ? productTotals.reduce((sum, row) => sum + row.profit, 0)
+      : summarySales.reduce((sum, sale) => sum + getSaleRangeTotals(sale, fromDate, toDate).profit, 0);
+    const totalCost = productQuery
+      ? productTotals.reduce((sum, row) => sum + row.cost, 0)
+      : summarySales.reduce((sum, sale) => sum + getSaleBookedCost(sale), 0);
+    const itemsSold = productQuery
+      ? productTotals.reduce((sum, row) => sum + row.qty, 0)
+      : summarySales.reduce((sum, sale) => sum + (Array.isArray(sale.items) ? sale.items.reduce((acc, item) => acc + (Number(item.qty) || 0), 0) : 0), 0);
     const easybuyCount = summarySales.filter(sale => String(sale.creditMode || '').trim().toLowerCase() === 'retail_easybuy').length;
     const wholesaleCreditCount = summarySales.filter(sale => String(sale.creditMode || '').trim().toLowerCase() === 'distribution_credit' && String(sale.posType || 'retail') === 'wholesale').length;
     const warehouseCreditCount = summarySales.filter(sale => String(sale.creditMode || '').trim().toLowerCase() === 'distribution_credit' && String(sale.posType || 'retail') === 'warehouse').length;
     const incompleteCount = summarySales.filter((sale) => getSaleSettlementStatus(sale) === 'incomplete').length;
-    const creditOut = summarySales.reduce((sum, sale) => sum + Number(sale.outstandingTotal || sale.outstandingBalance || 0), 0);
+    const creditOut = productQuery
+      ? productTotals.reduce((sum, row) => sum + row.creditOut, 0)
+      : summarySales.reduce((sum, sale) => sum + Number(sale.outstandingTotal || sale.outstandingBalance || 0), 0);
     return {
       totalSales: summarySales.length,
       totalRevenue,
@@ -415,9 +467,10 @@ function SalesPage() {
       wholesaleCreditCount,
       warehouseCreditCount,
       incompleteCount,
-      creditOut
+      creditOut,
+      productQuery: !!productQuery
     };
-  }, [approvedRefundInfoMap, dateFrom, dateTo, filteredSales, periodMode]);
+  }, [approvedRefundInfoMap, dateFrom, dateTo, filteredSales, periodMode, productBrandById, productSearchTerm]);
 
   const leaderboard = useMemo(() => {
     const fromDate = periodMode === 'all_time' ? null : parseRangeStart(dateFrom);
@@ -759,10 +812,10 @@ function SalesPage() {
   const currentPageSales = filteredSales.slice((page - 1) * pageSize, (page - 1) * pageSize + pageSize);
   const salesSummaryCards = [
     { key: 'count', label: 'Sales Count', value: summary.totalSales, accent: '#2563eb' },
-    { key: 'revenue', label: 'Collected Revenue', value: maskRevenue(summary.totalRevenue), accent: '#0f766e' },
-    { key: 'profit', label: 'Collected Profit', value: maskProfit(summary.totalProfit), accent: '#7c3aed' },
-    ...(canViewCost ? [{ key: 'cost', label: 'Total Cost Price', value: maskCost(summary.totalCost), accent: '#f59e0b' }] : []),
-    { key: 'items', label: 'Items Sold', value: summary.itemsSold, accent: '#14b8a6' },
+    { key: 'revenue', label: summary.productQuery ? 'Product Amount' : 'Collected Revenue', value: maskRevenue(summary.totalRevenue), accent: '#0f766e' },
+    { key: 'profit', label: summary.productQuery ? 'Product Profit' : 'Collected Profit', value: maskProfit(summary.totalProfit), accent: '#7c3aed' },
+    ...(canViewCost ? [{ key: 'cost', label: summary.productQuery ? 'Product Cost' : 'Total Cost Price', value: maskCost(summary.totalCost), accent: '#f59e0b' }] : []),
+    { key: 'items', label: summary.productQuery ? 'Product Qty Sold' : 'Items Sold', value: summary.itemsSold, accent: '#14b8a6' },
     { key: 'creditOut', label: 'Credit Out', value: maskRevenue(summary.creditOut), accent: '#ea580c' },
     { key: 'incomplete', label: 'Incomplete Sales', value: summary.incompleteCount, accent: '#eab308' },
     { key: 'easybuy', label: 'Retail Credit', value: summary.easybuyCount, accent: '#06b6d4' },
