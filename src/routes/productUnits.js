@@ -11,6 +11,30 @@ const r = Router();
 
 r.use(requireAuth);
 
+r.get('/counts', async (req, res) => {
+  const rows = await ProductUnit.aggregate([
+    { $match: { status: 'in_stock' } },
+    {
+      $group: {
+        _id: {
+          productId: '$productId',
+          variantId: '$variantId',
+          branchId: '$branchId',
+          inventoryType: '$inventoryType'
+        },
+        count: { $sum: 1 }
+      }
+    }
+  ]);
+  res.json(rows.map((row) => ({
+    productId: String(row?._id?.productId || ''),
+    variantId: String(row?._id?.variantId || ''),
+    branchId: String(row?._id?.branchId || ''),
+    inventoryType: String(row?._id?.inventoryType || 'retail'),
+    count: Number(row?.count || 0)
+  })));
+});
+
 r.get('/', async (req, res) => {
   const result = await listSerializedUnits({
     productId: req.query.productId || '',
