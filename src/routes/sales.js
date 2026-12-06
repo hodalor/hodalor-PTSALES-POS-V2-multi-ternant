@@ -89,11 +89,20 @@ function canBackdateSales(req) {
   return grants.includes('backdate_sales');
 }
 
+const ONLINE_CLOCK_TOLERANCE_MS = 5 * 60 * 1000;
+
+function trustedOnlineSaleAt(clientCapturedAt, recordedAt) {
+  if (!clientCapturedAt) return recordedAt;
+  const skew = Math.abs(clientCapturedAt.getTime() - recordedAt.getTime());
+  return skew <= ONLINE_CLOCK_TOLERANCE_MS ? clientCapturedAt : recordedAt;
+}
+
 function resolveSaleTimestamps(payload = {}, req) {
   const recordedAt = new Date();
   const clientId = String(payload.clientId || '').trim();
+  const offline = clientId.startsWith('offline-sale-');
   const clientCapturedAt = parseTimestamp(payload.saleCapturedAt)
-    || (clientId.startsWith('offline-sale-') ? parseTimestamp(payload.created_at) : null);
+    || (offline ? parseTimestamp(payload.created_at) : null);
   const saleCapturedAt = clientCapturedAt || recordedAt;
   const requestedBackdateAt = parseTimestamp(payload.saleDateTime);
   if (requestedBackdateAt) {
@@ -113,7 +122,7 @@ function resolveSaleTimestamps(payload = {}, req) {
   return {
     recordedAt,
     saleCapturedAt,
-    effectiveSaleAt: saleCapturedAt,
+    effectiveSaleAt: offline ? saleCapturedAt : trustedOnlineSaleAt(clientCapturedAt, recordedAt),
     isBackdated: false,
     backdatedByName: ''
   };
