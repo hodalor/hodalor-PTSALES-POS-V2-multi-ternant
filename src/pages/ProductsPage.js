@@ -18,7 +18,7 @@ import OfflineQueueIndicator from '../components/OfflineQueueIndicator';
 import { getAllowedPriceTiers, getDisplayPrice, getDisplayPriceRange, getPreferredPriceTier } from '../utils/priceVisibility';
 import { setAllSettings } from '../store/settingsSlice';
 import { refreshAffectedProducts } from '../utils/inventoryRefresh';
-import { resolvePackRows } from '../utils/packs';
+import { describePackStock, resolvePackRows } from '../utils/packs';
 import { useAppLanguage } from '../utils/localization';
 import { calculateTaxAmountFromPercent, calculateTaxPercentFromAmount, normalizeTaxConfig } from '../utils/productTax';
 import { getProductBrand, getProductSearchText } from '../utils/productSearch';
@@ -392,11 +392,11 @@ function ProductsPage() {
   const [creditOpen, setCreditOpen] = useState(false);
   const [unitsOpen, setUnitsOpen] = useState(false);
   const [attrsOpen, setAttrsOpen] = useState(false);
-  const [packsOpen, setPacksOpen] = useState(false);
-  const [variantsOpen, setVariantsOpen] = useState(false);
   const [allowCredit, setAllowCredit] = useState(true);
   const [minimumCreditPercentage, setMinimumCreditPercentage] = useState('');
   const [trackType, setTrackType] = useState('quantity');
+  const [productShape, setProductShape] = useState('quantity');
+  const [initialStockUnit, setInitialStockUnit] = useState('');
   const [serializedModalProduct, setSerializedModalProduct] = useState(null);
   const [variantModalProduct, setVariantModalProduct] = useState(null);
   const [serializedEntriesText, setSerializedEntriesText] = useState('');
@@ -415,10 +415,33 @@ function ProductsPage() {
   const toast = useToast();
   const { t } = useAppLanguage();
   const [saving, setSaving] = useState(false);
-  const hasConfiguredVariants = useMemo(
-    () => (variants || []).some((row) => String(row?.label || '').trim()),
-    [variants]
-  );
+  const packsSupported = productShape === 'quantity';
+  const openingPacks = useMemo(() => {
+    if (!packsSupported) return [];
+    const resolved = resolvePackRows(packs);
+    if (resolved.error) return [];
+    return (resolved.packs || []).filter((pack) => Number(pack.quantity) > 1);
+  }, [packs, packsSupported]);
+  const openingPack = openingPacks.find((pack) => pack.name === initialStockUnit) || null;
+  const openingFactor = openingPack ? Math.max(1, Math.floor(Number(openingPack.quantity) || 1)) : 1;
+  const openingPieces = Math.abs(Number(initialStock) || 0) * openingFactor;
+  const editPackBreakdown = packsSupported ? describePackStock(editStockQty, openingPacks) : '';
+  useEffect(() => {
+    if (initialStockUnit && !openingPacks.some((pack) => pack.name === initialStockUnit)) {
+      setInitialStockUnit('');
+    }
+  }, [initialStockUnit, openingPacks]);
+  function chooseProductShape(next) {
+    setProductShape(next);
+    setTrackType(next === 'serialized' ? 'serialized' : 'quantity');
+    if (next !== 'quantity') {
+      setInitialStock(0);
+      setInitialStockUnit('');
+    }
+    if (next === 'serialized') {
+      setVariants((prev) => prev.map((row) => ({ ...row, quantity: '' })));
+    }
+  }
   const serializedVariantOptions = useMemo(() => (
     Array.isArray(serializedModalProduct?.variants)
       ? serializedModalProduct.variants
@@ -582,11 +605,11 @@ function ProductsPage() {
     setCreditOpen(false);
     setUnitsOpen(false);
     setAttrsOpen(false);
-    setPacksOpen(false);
-    setVariantsOpen(false);
     setAllowCredit(true);
     setMinimumCreditPercentage('');
     setTrackType('quantity');
+    setProductShape('quantity');
+    setInitialStockUnit('');
   }
 
   function populateForm(p) {
@@ -623,6 +646,10 @@ function ProductsPage() {
     setAllowCredit(p.allowCredit !== false);
     setMinimumCreditPercentage(p.minimumCreditPercentage != null ? String(p.minimumCreditPercentage) : '');
     setTrackType(p.trackType || 'quantity');
+    setProductShape(String(p.trackType || 'quantity') === 'serialized'
+      ? 'serialized'
+      : ((Array.isArray(p.variants) && p.variants.some((row) => String(row?.label || '').trim())) ? 'variants' : 'quantity'));
+    setInitialStockUnit('');
     const hasPricing = (p.costPrice != null && String(p.costPrice) !== '' && Number(p.costPrice) > 0) || !!p.expiryDate || Number(p.wholesalePrice || 0) > 0 || Number(p.warehousePrice || 0) > 0 || Number(p.agentPrice || 0) > 0 || Object.values(normalizedTaxDraft).some((value) => Number(value || 0) > 0);
     const hasCredit = p.allowCredit === false || Number(p.minimumCreditPercentage || 0) > 0;
     const hasUnits = (p.unitKind && p.unitKind !== 'none') || p.unitValue != null || !!p.unitSymbol || !!p.sizeLabel || !!p.shoeSize;
@@ -634,8 +661,6 @@ function ProductsPage() {
     setCreditOpen(hasCredit);
     setUnitsOpen(hasUnits);
     setAttrsOpen(hasAttrs);
-    setPacksOpen(hasPacks);
-    setVariantsOpen(hasVars);
     setAttrs(hasAttrs ? p.attributes.map(a => ({ key: a.key, value: a.value })) : [{ key: '', value: '' }]);
     setPacks(hasPacks ? p.packs.map(pk => ({
       name: pk.name,
@@ -877,10 +902,13 @@ function ProductsPage() {
     if (!sku.trim()) errors.push('SKU is required');
     if (!price || Number(price) <= 0) errors.push('Price is required and must be > 0');
 
-    const resolvedPacks = resolvePackRows(packs);
+    const resolvedPacks = productShape === 'quantity' ? resolvePackRows(packs) : { packs: [] };
     if (resolvedPacks.error) errors.push(resolvedPacks.error);
+    const chosenOpeningPack = (resolvedPacks.packs || []).find((pack) => pack.name === initialStockUnit) || null;
+    const chosenOpeningFactor = chosenOpeningPack ? Math.max(1, Math.floor(Number(chosenOpeningPack.quantity) || 1)) : 1;
+    const chosenOpeningPieces = productShape === 'quantity' ? (Math.abs(Number(initialStock) || 0) * chosenOpeningFactor) : 0;
 
-    for (let i = 0; i < variants.length; i++) {
+    if (productShape !== 'quantity') for (let i = 0; i < variants.length; i++) {
         const v = variants[i];
         const hasLabel = v.label && v.label.trim();
         const hasPrice = v.price !== '' && v.price != null;
@@ -899,7 +927,7 @@ function ProductsPage() {
       warehousePrice,
       agentPrice,
       costPrice,
-      variants
+      variants: productShape === 'quantity' ? [] : variants
     });
     if (pricingValidationMessage) errors.push(pricingValidationMessage);
 
@@ -939,7 +967,7 @@ function ProductsPage() {
               warehouse: warehousePrice || 0,
               agent: agentPrice || warehousePrice || wholesalePrice || price || 0
             });
-            qty = hasConfiguredVariants ? 0 : (Number(initialStock) || 0);
+            qty = chosenOpeningPieces;
             const branchStock = currentBranchId && qty > 0
               ? (currentInventoryType === 'warehouse'
                   ? { warehouseStockByBranch: { [currentBranchId]: qty } }
@@ -973,8 +1001,8 @@ function ProductsPage() {
                 sizeLabel: unitKind === 'size' ? sizeLabel.trim() : '',
                 shoeSize: unitKind === 'shoe' ? shoeSize.trim() : '',
                 attributes: cleanAttrs,
-                packs: resolvedPacks.packs || [],
-                variants: (variants || []).filter(v => v.label).map(v => {
+                packs: productShape === 'quantity' ? (resolvedPacks.packs || []) : [],
+                variants: productShape === 'quantity' ? [] : (variants || []).filter(v => v.label).map(v => {
                   const stockMaps = trackType === 'serialized'
                     ? buildVariantStockMaps(0, '', currentInventoryType)
                     : buildVariantStockMaps(v.quantity, currentBranchId, currentInventoryType);
@@ -1096,7 +1124,7 @@ function ProductsPage() {
           agent: agentPrice || warehousePrice || wholesalePrice || price || 0
         });
         const nextIdByIdx = new Map();
-        const variantsLocal = (variants || []).filter(v => v.label).map((v, idx) => {
+        const variantsLocal = productShape === 'quantity' ? [] : (variants || []).filter(v => v.label).map((v, idx) => {
             const id = v.id || nextIdByIdx.get(idx) || crypto.randomUUID();
             nextIdByIdx.set(idx, id);
             const prev = original?.variants?.find(x => x.id === id);
@@ -1149,7 +1177,7 @@ function ProductsPage() {
             sizeLabel: unitKind === 'size' ? sizeLabel.trim() : '',
             shoeSize: unitKind === 'shoe' ? shoeSize.trim() : '',
             attributes: cleanAttrs,
-            packs: resolvedPacks.packs || [],
+            packs: productShape === 'quantity' ? (resolvedPacks.packs || []) : [],
             variants: variantsLocal
         };
         const sameImage = String(imagePreview || '') === String(original?.image || '');
@@ -1188,7 +1216,7 @@ function ProductsPage() {
         } else {
             dispatch(updateProduct({ ...updated, offline: !navigator.onLine }));
         }
-        if (canEditStock && original && String(original.trackType || 'quantity') !== 'serialized') {
+        if (canEditStock && original && productShape === 'quantity') {
             const pid = original.id || original._id || editingId;
             const stockField = currentInventoryType === 'warehouse'
               ? 'warehouseStockByBranch'
@@ -1868,7 +1896,7 @@ function ProductsPage() {
         <Modal
           title={modalMode === 'add' ? t('Add Product') : t('Edit Product')}
           onClose={() => { if (!saving) closeModal(); }}
-          panelStyle={{ width: '50vw', maxWidth: '960px' }}
+          panelStyle={{ width: 'min(960px, 96vw)', maxWidth: '960px' }}
           bodyStyle={{ overflow: 'auto', maxHeight: 'calc(100vh - 220px)' }}
           footer={
             <>
@@ -1880,36 +1908,85 @@ function ProductsPage() {
           }
         >
           <div style={{ display: 'grid', gap: 16 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(220px, 280px))', gap: 16, justifyContent: 'space-between' }}>
-              {modalMode === 'add' ? (
-                <div>
-                  <label className="label">{t('Initial Stock')} ({currentBranchLabel})</label>
-                  <input className="input" type="number" min="0" value={initialStock} onChange={e => setInitialStock(Number(e.target.value))} style={{ display: 'block', width: '100%', maxWidth: 220 }} disabled={trackType === 'serialized' || hasConfiguredVariants} />
-                  {hasConfiguredVariants && <div style={{ marginTop: 4, color: '#64748b', fontSize: 12 }}>{t('Variant products use the quantity fields inside each variant row for this branch.')}</div>}
-                  {trackType === 'serialized' && <div style={{ marginTop: 4, color: '#64748b', fontSize: 12 }}>{t('Serialized products are stocked only through IMEI or serial unit entry.')}</div>}
+            <section className="product-form-section">
+              <div className="product-form-title">{t('How is this product stocked?')}</div>
+              <div className="product-shape-grid">
+                <button type="button" className={productShape === 'quantity' ? 'product-shape-option active' : 'product-shape-option'} onClick={() => chooseProductShape('quantity')}>
+                  <strong>{t('Quantity')}</strong>
+                  <span>{t('Sold by count. Packs and cartons can be added.')}</span>
+                </button>
+                <button type="button" className={productShape === 'variants' ? 'product-shape-option active' : 'product-shape-option'} onClick={() => chooseProductShape('variants')}>
+                  <strong>{t('Variants')}</strong>
+                  <span>{t('Each size, color, or part has its own stock. Packs are off.')}</span>
+                </button>
+                <button type="button" className={productShape === 'serialized' ? 'product-shape-option active' : 'product-shape-option'} onClick={() => chooseProductShape('serialized')}>
+                  <strong>{t('Serialized')}</strong>
+                  <span>{t('Each unit has an IMEI or serial. Packs and opening quantity are off.')}</span>
+                </button>
+              </div>
+            </section>
+            <section className="product-form-section">
+              <div className="product-form-title">{t('Opening stock')}</div>
+              {productShape === 'quantity' ? (
+                <div className="product-form-grid">
+                  {modalMode === 'add' ? (
+                    <>
+                      {openingPacks.length > 0 && (
+                        <div>
+                          <label className="label">{t('Count opening stock as')}</label>
+                          <select className="select" value={initialStockUnit} onChange={(e) => setInitialStockUnit(e.target.value)} style={{ display: 'block', width: '100%' }}>
+                            <option value="">{t('Individual pieces')}</option>
+                            {openingPacks.map((pack) => (
+                              <option key={pack.name} value={pack.name}>{pack.name} ({pack.quantity} {t('pieces')})</option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                      <div>
+                        <label className="label">{openingPack ? `${t('How many')} ${openingPack.name}` : `${t('Initial Stock')} (${currentBranchLabel})`}</label>
+                        <input className="input" type="number" min="0" value={initialStock} onChange={e => setInitialStock(Number(e.target.value))} style={{ display: 'block', width: '100%' }} />
+                        {openingPack && Number(initialStock) > 0 ? (
+                          <div style={{ marginTop: 4, color: '#0f172a', fontSize: 12, fontWeight: 700 }}>{Number(initialStock)} {openingPack.name} = {openingPieces} {t('pieces')}</div>
+                        ) : (
+                          <div style={{ marginTop: 4, color: '#64748b', fontSize: 12 }}>{openingPacks.length > 0 ? t('Use Count opening stock as to enter cartons, packs, or pieces.') : t('This number is individual pieces. Add a pack below if it arrives in cartons.')}</div>
+                        )}
+                      </div>
+                    </>
+                  ) : (
+                    <div>
+                      <label className="label">{t('Stock')} ({currentBranchLabel})</label>
+                      <input className="input" type="number" min="0" value={editStockQty} onChange={e => setEditStockQty(Number(e.target.value))} style={{ display: 'block', width: '100%' }} disabled={!canEditStock} />
+                      <div style={{ marginTop: 4, color: '#64748b', fontSize: 12 }}>
+                        {editPackBreakdown ? `${t('Stored in pieces')}: ${editPackBreakdown}` : t('Stored in pieces.')}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
-                <div>
-                  <label className="label">{t('Stock')} ({currentBranchLabel})</label>
-                  <input className="input" type="number" min="0" value={editStockQty} onChange={e => setEditStockQty(Number(e.target.value))} style={{ display: 'block', width: '100%', maxWidth: 220 }} disabled={!canEditStock || trackType === 'serialized' || hasConfiguredVariants} />
-                  {hasConfiguredVariants && <div style={{ marginTop: 4, color: '#64748b', fontSize: 12 }}>{t('Existing variant products keep stock per variant. Update each variant quantity through stock controls only.')}</div>}
-                  {trackType === 'serialized' && <div style={{ marginTop: 4, color: '#64748b', fontSize: 12 }}>{t('Serialized stock changes only through IMEI or serial unit actions.')}</div>}
+                <div className="section-note">
+                  {productShape === 'variants'
+                    ? t('Stock is entered on each variant below. The product does not use packs or one opening quantity.')
+                    : t('Stock is added later by IMEI or serial. Packs and an opening quantity do not apply.')}
                 </div>
               )}
-              <div>
-                <label className="label">{t('Low Stock Alert')}</label>
-                <input className="input" type="number" min="0" value={lowStock} onChange={e => setLowStock(Number(e.target.value))} style={{ display: 'block', width: '100%', maxWidth: 220 }} />
+              <div className="product-form-grid">
+                <div>
+                  <label className="label">{t('Low Stock Alert')}</label>
+                  <input className="input" type="number" min="0" value={lowStock} onChange={e => setLowStock(Number(e.target.value))} style={{ display: 'block', width: '100%' }} />
+                </div>
+                <div>
+                  <label className="label">{t('Wholesale Low Stock Alert')}</label>
+                  <input className="input" type="number" min="0" value={wholesaleLowStock} onChange={e => setWholesaleLowStock(Number(e.target.value))} style={{ display: 'block', width: '100%' }} />
+                </div>
+                <div>
+                  <label className="label">{t('Warehouse Low Stock Alert')}</label>
+                  <input className="input" type="number" min="0" value={warehouseLowStock} onChange={e => setWarehouseLowStock(Number(e.target.value))} style={{ display: 'block', width: '100%' }} />
+                </div>
               </div>
-              <div>
-                <label className="label">{t('Wholesale Low Stock Alert')}</label>
-                <input className="input" type="number" min="0" value={wholesaleLowStock} onChange={e => setWholesaleLowStock(Number(e.target.value))} style={{ display: 'block', width: '100%', maxWidth: 220 }} />
-              </div>
-              <div>
-                <label className="label">{t('Warehouse Low Stock Alert')}</label>
-                <input className="input" type="number" min="0" value={warehouseLowStock} onChange={e => setWarehouseLowStock(Number(e.target.value))} style={{ display: 'block', width: '100%', maxWidth: 220 }} />
-              </div>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
+            </section>
+            <section className="product-form-section">
+              <div className="product-form-title">{t('Product')}</div>
+              <div className="product-form-grid">
                 <div>
                     <label className="label">{t('Name')}</label>
                     <input className="input" placeholder={t('Name')} value={name} onChange={e => setName(e.target.value)} style={{ display: 'block', width: '100%' }} />
@@ -1918,12 +1995,29 @@ function ProductsPage() {
                     <label className="label">{t('Brand')}</label>
                     <input className="input" placeholder={t('Brand')} value={brand} onChange={e => setBrand(e.target.value)} style={{ display: 'block', width: '100%' }} />
                 </div>
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(220px, 280px) repeat(2, minmax(180px, 240px))', gap: 16, justifyContent: 'space-between' }}>
                 <div>
                     <label className="label">{t('SKU')}</label>
-                    <input className="input" placeholder={t('SKU')} value={sku} onChange={e => setSku(e.target.value)} style={{ display: 'block', width: '100%', maxWidth: 240 }} />
+                    <input className="input" placeholder={t('SKU')} value={sku} onChange={e => setSku(e.target.value)} style={{ display: 'block', width: '100%' }} />
                 </div>
+                <div>
+                    <label className="label">{t('Category')}</label>
+                    <select className="select" value={category} onChange={e => setCategory(e.target.value)} style={{ display: 'block', width: '100%' }}>
+                        {categoryOptions.map(c => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                </div>
+                <div>
+                     <label className="label">{t('New Category')}</label>
+                     <div style={{ display: 'flex', gap: 8 }}>
+                        <input className="input" placeholder={t('New category')} value={newCategory} onChange={e => setNewCategory(e.target.value)} style={{ flex: 1 }} />
+                        <button className="btn" type="button" onClick={addCat}>{t('Add')}</button>
+                     </div>
+                </div>
+              </div>
+            </section>
+            <section className="product-form-section">
+              <div className="product-form-title">{packsSupported ? t('Prices for one piece') : t('Prices')}</div>
+              <div className="section-note">{packsSupported ? t('These prices are for one piece. A pack or carton can have its own selling price in Packs.') : t('Retail, wholesale, warehouse, and agent prices stay separate.')}</div>
+              <div className="product-form-grid">
                 {visiblePriceTiers.includes('retail') && (
                   <div>
                       <label className="label">{t('Retail Price')}</label>
@@ -1953,11 +2047,9 @@ function ProductsPage() {
                           setWholesaleTaxRatePercent(synced.taxRatePercent);
                           setWholesaleTaxAmount(synced.taxAmount);
                         }
-                      }} style={{ display: 'block', width: '100%', maxWidth: 220 }} />
+                      }}                       style={{ display: 'block', width: '100%' }} />
                   </div>
                 )}
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(180px, 240px))', gap: 16, justifyContent: 'space-between' }}>
               <div>
                 <label className="label">{t('Warehouse Price')}</label>
                 <input className="input" placeholder={t('Warehouse selling price')} type="number" value={warehousePrice} onChange={e => {
@@ -1970,7 +2062,7 @@ function ProductsPage() {
                     setWarehouseTaxRatePercent(synced.taxRatePercent);
                     setWarehouseTaxAmount(synced.taxAmount);
                   }
-                }} style={{ display: 'block', width: '100%', maxWidth: 220 }} />
+                }} style={{ display: 'block', width: '100%' }} />
               </div>
               {visiblePriceTiers.includes('agent') && (
                 <div>
@@ -1985,52 +2077,173 @@ function ProductsPage() {
                       setAgentTaxRatePercent(synced.taxRatePercent);
                       setAgentTaxAmount(synced.taxAmount);
                     }
-                  }} style={{ display: 'block', width: '100%', maxWidth: 220 }} />
+                  }} style={{ display: 'block', width: '100%' }} />
                 </div>
               )}
               <div>
-                <label className="label">{t('Track Type')}</label>
-                <select className="select" value={trackType} onChange={e => {
-                  const nextType = e.target.value;
-                  setTrackType(nextType);
-                  if (nextType === 'serialized' && modalMode === 'add') {
-                    setInitialStock(0);
-                    setVariants((prev) => prev.map((row) => ({ ...row, quantity: '' })));
-                  }
-                }} style={{ display: 'block', width: '100%', maxWidth: 220 }}>
-                  <option value="quantity">{t('Quantity')}</option>
-                  <option value="serialized">{t('Serialized')}</option>
-                </select>
-              </div>
-            </div>
-            <div>
-              <label className="label">{t('Credit Rules')}</label>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 42 }}>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                <label className="label">{t('Allow EasyBuy')}</label>
+                <div style={{ display: 'flex', alignItems: 'center', minHeight: 42 }}>
                   <input type="checkbox" checked={allowCredit} onChange={e => setAllowCredit(e.target.checked)} />
-                  {t('Allow EasyBuy')}
-                </label>
+                </div>
               </div>
-            </div>
-            <div style={{ color: '#94a3b8', fontSize: 12 }}>
-              {t('Retail, Wholesale, Warehouse, and Agent prices are stored separately and used independently across POS, inventory, sales, and invoices.')}
-            </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
-                <div>
-                    <label className="label">{t('Category')}</label>
-                    <select className="select" value={category} onChange={e => setCategory(e.target.value)} style={{ display: 'block', width: '100%' }}>
-                        {categoryOptions.map(c => <option key={c} value={c}>{c}</option>)}
-                    </select>
-                </div>
-                <div>
-                     {/* Category add input */}
-                     <label className="label">{t('New Category')}</label>
-                     <div style={{ display: 'flex', gap: 8 }}>
-                        <input className="input" placeholder={t('New category')} value={newCategory} onChange={e => setNewCategory(e.target.value)} style={{ flex: 1 }} />
-                        <button className="btn" type="button" onClick={addCat}>{t('Add')}</button>
-                     </div>
-                </div>
-            </div>
+              </div>
+            </section>
+
+
+            {packsSupported && (
+            <section className="product-form-section">
+              <div className="product-form-title">{t('Packs and cartons')}</div>
+              <div style={{ display: 'grid', gap: 8 }}>
+                      <div className="section-note">
+                        {t('Say what is inside. A Pack can be 12 pieces. A Carton can be 10 Packs. The system counts the pieces, so you do not multiply them yourself. Inventory stays in pieces. A full pack stays whole until one piece is sold out of it.')}
+                      </div>
+                      {packs.map((row, idx) => {
+                        const otherPacks = packs.filter((item, itemIndex) => itemIndex !== idx && String(item.name || '').trim());
+                        const saved = (resolvePackRows(packs).packs || []).find((item) => item.name === String(row.name || '').trim());
+                        const entered = Number(row.quantity || 0);
+                        const piecePreview = row.containsName && saved ? saved.quantity : 0;
+                        return (
+                        <div key={idx} style={{ display: 'grid', gap: 6 }}>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 170px 130px auto', gap: 8 }}>
+                            <input className="input" placeholder={t('Name (e.g. Carton)')} value={row.name} onChange={e => {
+                              const v = e.target.value;
+                              setPacks(prev => prev.map((r, i) => i === idx ? { ...r, name: v } : r));
+                            }} />
+                            <select className="select" value={row.containsName || ''} onChange={e => {
+                              const v = e.target.value;
+                              setPacks(prev => prev.map((r, i) => i === idx ? { ...r, containsName: v } : r));
+                            }}>
+                              <option value="">{t('Pieces')}</option>
+                              {otherPacks.map((item) => (
+                                <option key={item.name} value={item.name}>{t('Made of')} {item.name}</option>
+                              ))}
+                            </select>
+                            <input className="input" type="number" min="1" placeholder={row.containsName ? t('How many') : t('Pieces inside')} value={row.quantity} onChange={e => {
+                              const v = e.target.value;
+                              setPacks(prev => prev.map((r, i) => i === idx ? { ...r, quantity: v } : r));
+                            }} />
+                            <button className="btn" onClick={() => setPacks(prev => prev.filter((_, i) => i !== idx))}>{t('Remove')}</button>
+                          </div>
+                          <div style={{ display: 'grid', gridTemplateColumns: '180px 1fr', gap: 8, alignItems: 'center' }}>
+                            <input className="input" type="number" min="0" step="0.01" placeholder={t('Selling price')} value={row.price || ''} onChange={e => {
+                              const v = e.target.value;
+                              setPacks(prev => prev.map((r, i) => i === idx ? { ...r, price: v } : r));
+                            }} />
+                            <div style={{ color: '#334155', fontSize: 12, fontWeight: 700 }}>
+                              {piecePreview > 0 ? `${entered} ${row.containsName} = ${piecePreview} ${t('pieces')}. ` : ''}
+                              {Number(row.price) > 0
+                                ? t('This price is charged for one full pack. Stock still removes every piece inside it.')
+                                : t('Leave the price empty to charge the piece price times the pieces inside.')}
+                            </div>
+                          </div>
+                        </div>
+                        );
+                      })}
+                      <button className="btn" onClick={() => setPacks(prev => [...prev, { name: '', quantity: '', containsName: '', price: '' }])}>{t('Add Pack')}</button>
+              </div>
+            </section>
+            )}
+
+            {productShape !== 'quantity' && (
+            <section className="product-form-section">
+              <div className="product-form-title">{t('Variants')}</div>
+              <div className="section-note">
+                {productShape === 'serialized'
+                  ? t('Each option can have its own price. Stock is added by IMEI or serial, so packs and a shared opening quantity stay off.')
+                  : t('Each size, color, or part has its own price and quantity. Packs stay off so stock is not counted twice.')}
+              </div>
+              <div style={{ display: 'grid', gap: 8 }}>
+                      {variants.map((row, idx) => (
+                            <div key={idx} className="variant-card" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8, alignItems: 'start' }}>
+                              <div style={{ display: 'grid', gap: 6 }}>
+                                {row.image ? (
+                                  <img src={row.image} alt={row.label || `variant-${idx + 1}`} style={{ width: 88, height: 88, objectFit: 'cover', borderRadius: 10, border: '1px solid #334155' }} />
+                                ) : (
+                                  <div className="thumb-placeholder" style={{ width: 88, height: 88, fontSize: 10 }}>---</div>
+                                )}
+                                <input type="file" accept="image/*" onChange={e => { void onVariantFileChange(idx, e.target.files?.[0] || null); }} style={{ width: '100%' }} />
+                                {row.image ? (
+                                  <button className="btn" type="button" onClick={() => setVariants(prev => prev.map((r, i) => i === idx ? { ...r, image: '' } : r))}>
+                                    {t('Clear')}
+                                  </button>
+                                ) : null}
+                              </div>
+                              <input className="input" placeholder={t('Label (e.g. Red / XL / 1L)')} value={row.label} onChange={e => {
+                                const v = e.target.value;
+                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, label: v } : r));
+                              }} style={{ width: '100%' }} />
+                              <input className="input" placeholder={t('SKU (e.g. SKU-RED)')} value={row.sku} onChange={e => {
+                                const v = e.target.value;
+                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, sku: v } : r));
+                              }} style={{ width: '100%' }} />
+                              <input className="input" type="number" placeholder={t('Price (e.g. 25.00)')} value={row.price} onChange={e => {
+                                const v = e.target.value;
+                                setVariants(prev => prev.map((r, i) => i === idx ? syncVariantTierTaxFromPrice(r, 'price', v) : r));
+                              }} style={{ width: '100%' }} />
+                              <input className="input" type="number" placeholder={t('Distribution price')} value={row.wholesalePrice} onChange={e => {
+                                const v = e.target.value;
+                                setVariants(prev => prev.map((r, i) => i === idx ? syncVariantTierTaxFromPrice(r, 'wholesalePrice', v) : r));
+                              }} style={{ width: '100%' }} />
+                              <input className="input" type="number" placeholder={t('Warehouse price')} value={row.warehousePrice} onChange={e => {
+                                const v = e.target.value;
+                                setVariants(prev => prev.map((r, i) => i === idx ? syncVariantTierTaxFromPrice(r, 'warehousePrice', v) : r));
+                              }} style={{ width: '100%' }} />
+                              <input className="input" type="number" placeholder={t('Agent price')} value={row.agentPrice} onChange={e => {
+                                const v = e.target.value;
+                                setVariants(prev => prev.map((r, i) => i === idx ? syncVariantTierTaxFromPrice(r, 'agentPrice', v) : r));
+                              }} style={{ width: '100%' }} />
+                              <input className="input" type="number" min="0" max="100" step="0.0001" placeholder={t('Tax %')} value={row.taxRatePercent} onChange={e => {
+                                const v = e.target.value;
+                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, ...syncScopedTaxFieldsFromPercent(v, r.price, 'price') } : r));
+                              }} style={{ width: '100%' }} />
+                              <input className="input" type="number" min="0" step="0.01" placeholder={t('Tax amount')} value={row.taxAmount} onChange={e => {
+                                const v = e.target.value;
+                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, ...syncScopedTaxFieldsFromAmount(v, r.price, 'price') } : r));
+                              }} style={{ width: '100%' }} />
+                              <input className="input" type="number" min="0" max="100" step="0.0001" placeholder={t('Distribution tax %')} value={row.wholesaleTaxRatePercent} onChange={e => {
+                                const v = e.target.value;
+                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, ...syncScopedTaxFieldsFromPercent(v, r.wholesalePrice || wholesalePrice || price, 'wholesalePrice') } : r));
+                              }} style={{ width: '100%' }} />
+                              <input className="input" type="number" min="0" step="0.01" placeholder={t('Distribution tax amount')} value={row.wholesaleTaxAmount} onChange={e => {
+                                const v = e.target.value;
+                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, ...syncScopedTaxFieldsFromAmount(v, r.wholesalePrice || wholesalePrice || price, 'wholesalePrice') } : r));
+                              }} style={{ width: '100%' }} />
+                              <input className="input" type="number" min="0" max="100" step="0.0001" placeholder={t('Warehouse tax %')} value={row.warehouseTaxRatePercent} onChange={e => {
+                                const v = e.target.value;
+                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, ...syncScopedTaxFieldsFromPercent(v, r.warehousePrice || warehousePrice, 'warehousePrice') } : r));
+                              }} style={{ width: '100%' }} />
+                              <input className="input" type="number" min="0" step="0.01" placeholder={t('Warehouse tax amount')} value={row.warehouseTaxAmount} onChange={e => {
+                                const v = e.target.value;
+                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, ...syncScopedTaxFieldsFromAmount(v, r.warehousePrice || warehousePrice, 'warehousePrice') } : r));
+                              }} style={{ width: '100%' }} />
+                              <input className="input" type="number" min="0" max="100" step="0.0001" placeholder={t('Agent tax %')} value={row.agentTaxRatePercent} onChange={e => {
+                                const v = e.target.value;
+                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, ...syncScopedTaxFieldsFromPercent(v, r.agentPrice || agentPrice || wholesalePrice || price, 'agentPrice') } : r));
+                              }} style={{ width: '100%' }} />
+                              <input className="input" type="number" min="0" step="0.01" placeholder={t('Agent tax amount')} value={row.agentTaxAmount} onChange={e => {
+                                const v = e.target.value;
+                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, ...syncScopedTaxFieldsFromAmount(v, r.agentPrice || agentPrice || wholesalePrice || price, 'agentPrice') } : r));
+                              }} style={{ width: '100%' }} />
+                              <input className="input" type="number" placeholder={t('Cost Price')} value={row.costPrice} onChange={e => {
+                                const v = e.target.value;
+                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, costPrice: v } : r));
+                              }} style={{ width: '100%' }} />
+                              <input className="input" type="number" min="0" placeholder={t(`Qty (${currentBranchLabel})`)} value={row.quantity} onChange={e => {
+                                const v = e.target.value;
+                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, quantity: v } : r));
+                              }} disabled={trackType === 'serialized' || modalMode === 'edit'} style={{ width: '100%' }} />
+                              <button className="btn" onClick={() => setVariants(prev => prev.filter((_, i) => i !== idx))} style={{ minWidth: 96 }}>{t('Remove')}</button>
+                            </div>
+                          ))}
+                      {modalMode === 'edit' ? (
+                        <div className="section-note">
+                          {t('Variant quantities for existing products are managed separately from metadata save so other stock stays untouched.')}
+                        </div>
+                      ) : null}
+                      <button className="btn" onClick={() => setVariants(prev => [...prev, createVariantDraft()])}>{t('Add Variant')}</button>
+              </div>
+            </section>
+            )}
 
             <div>
               <button className="btn" onClick={() => setAdvancedOpen(v => !v)} style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -2270,200 +2483,6 @@ function ProductsPage() {
                   )}
                 </div>
 
-                <div className="dark-panel">
-                  <button className="btn" onClick={() => setPacksOpen(v => !v)} style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span>{t('Packs')}</span>
-                    <span style={{ display: 'inline-flex', width: 18, height: 18 }}>
-                      {packsOpen ? (
-                        <svg viewBox="0 0 24 24" fill="none"><path d="M18 15l-6-6-6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                      ) : (
-                        <svg viewBox="0 0 24 24" fill="none"><path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                      )}
-                    </span>
-                  </button>
-                  {packsOpen && (
-                    <div style={{ marginTop: 12, display: 'grid', gap: 8 }}>
-                      <div className="section-note">
-                        {t('Say what is inside. A Pack can be 12 pieces. A Carton can be 10 Packs. The system counts the pieces, so you do not multiply them yourself. Inventory stays in pieces. A full pack stays whole until one piece is sold out of it.')}
-                      </div>
-                      {packs.map((row, idx) => {
-                        const otherPacks = packs.filter((item, itemIndex) => itemIndex !== idx && String(item.name || '').trim());
-                        const saved = (resolvePackRows(packs).packs || []).find((item) => item.name === String(row.name || '').trim());
-                        const entered = Number(row.quantity || 0);
-                        const piecePreview = row.containsName && saved ? saved.quantity : 0;
-                        return (
-                        <div key={idx} style={{ display: 'grid', gap: 6 }}>
-                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 170px 130px auto', gap: 8 }}>
-                            <input className="input" placeholder={t('Name (e.g. Carton)')} value={row.name} onChange={e => {
-                              const v = e.target.value;
-                              setPacks(prev => prev.map((r, i) => i === idx ? { ...r, name: v } : r));
-                            }} />
-                            <select className="select" value={row.containsName || ''} onChange={e => {
-                              const v = e.target.value;
-                              setPacks(prev => prev.map((r, i) => i === idx ? { ...r, containsName: v } : r));
-                            }}>
-                              <option value="">{t('Pieces')}</option>
-                              {otherPacks.map((item) => (
-                                <option key={item.name} value={item.name}>{t('Made of')} {item.name}</option>
-                              ))}
-                            </select>
-                            <input className="input" type="number" min="1" placeholder={row.containsName ? t('How many') : t('Pieces inside')} value={row.quantity} onChange={e => {
-                              const v = e.target.value;
-                              setPacks(prev => prev.map((r, i) => i === idx ? { ...r, quantity: v } : r));
-                            }} />
-                            <button className="btn" onClick={() => setPacks(prev => prev.filter((_, i) => i !== idx))}>{t('Remove')}</button>
-                          </div>
-                          <div style={{ display: 'grid', gridTemplateColumns: '180px 1fr', gap: 8, alignItems: 'center' }}>
-                            <input className="input" type="number" min="0" step="0.01" placeholder={t('Selling price')} value={row.price || ''} onChange={e => {
-                              const v = e.target.value;
-                              setPacks(prev => prev.map((r, i) => i === idx ? { ...r, price: v } : r));
-                            }} />
-                            <div style={{ color: '#cbd5e1', fontSize: 12, fontWeight: 700 }}>
-                              {piecePreview > 0 ? `${entered} ${row.containsName} = ${piecePreview} ${t('pieces')}. ` : ''}
-                              {Number(row.price) > 0
-                                ? t('This price is charged for one full pack. Stock still removes every piece inside it.')
-                                : t('Leave the price empty to charge the piece price times the pieces inside.')}
-                            </div>
-                          </div>
-                        </div>
-                        );
-                      })}
-                      <button className="btn" onClick={() => setPacks(prev => [...prev, { name: '', quantity: '', containsName: '', price: '' }])}>{t('Add Pack')}</button>
-                    </div>
-                  )}
-                </div>
-
-                <div className="dark-panel">
-                  <button className="btn" onClick={() => setVariantsOpen(v => !v)} style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span>{t('Variants')}</span>
-                    <span style={{ display: 'inline-flex', width: 18, height: 18 }}>
-                      {variantsOpen ? (
-                        <svg viewBox="0 0 24 24" fill="none"><path d="M18 15l-6-6-6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                      ) : (
-                        <svg viewBox="0 0 24 24" fill="none"><path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>
-                      )}
-                    </span>
-                  </button>
-                  {variantsOpen && (
-                    <div style={{ marginTop: 12, display: 'grid', gap: 8 }}>
-                      <div className="section-note">
-                        {t('Use variants when one product has different options with their own SKU/price/stock (e.g. colors, sizes, 500mL vs 1L).')}
-                      </div>
-                      <div style={{ overflowX: 'auto', paddingBottom: 4 }}>
-                        <div style={{ minWidth: 2950, display: 'grid', gap: 8 }}>
-                          <div style={{ display: 'grid', gridTemplateColumns: '140px minmax(220px, 1.2fr) minmax(220px, 1fr) 140px 140px 140px 140px 140px 140px 140px 140px 140px 140px 140px 140px 150px 170px 110px', gap: 8, color: '#94a3b8', fontSize: 12, fontWeight: 700, padding: '0 4px' }}>
-                            <div>{t('Image')}</div>
-                            <div>{t('Label')}</div>
-                            <div>{t('SKU')}</div>
-                            <div>{t('Retail Price')}</div>
-                            <div>{t('Distribution Price')}</div>
-                            <div>{t('Warehouse Price')}</div>
-                            <div>{t('Agent Price')}</div>
-                            <div>{t('Retail Tax %')}</div>
-                            <div>{t('Retail Tax Amount')}</div>
-                            <div>{t('Distribution Tax %')}</div>
-                            <div>{t('Distribution Tax Amount')}</div>
-                            <div>{t('Warehouse Tax %')}</div>
-                            <div>{t('Warehouse Tax Amount')}</div>
-                            <div>{t('Agent Tax %')}</div>
-                            <div>{t('Agent Tax Amount')}</div>
-                            <div>{t('Cost Price')}</div>
-                            <div>{t('Quantity')}</div>
-                            <div>{t('Action')}</div>
-                          </div>
-                          {variants.map((row, idx) => (
-                            <div key={idx} style={{ display: 'grid', gridTemplateColumns: '140px minmax(220px, 1.2fr) minmax(220px, 1fr) 140px 140px 140px 140px 140px 140px 140px 140px 140px 140px 140px 140px 150px 170px 110px', gap: 8, alignItems: 'start', minWidth: 2950 }}>
-                              <div style={{ display: 'grid', gap: 6 }}>
-                                {row.image ? (
-                                  <img src={row.image} alt={row.label || `variant-${idx + 1}`} style={{ width: 88, height: 88, objectFit: 'cover', borderRadius: 10, border: '1px solid #334155' }} />
-                                ) : (
-                                  <div className="thumb-placeholder" style={{ width: 88, height: 88, fontSize: 10 }}>---</div>
-                                )}
-                                <input type="file" accept="image/*" onChange={e => { void onVariantFileChange(idx, e.target.files?.[0] || null); }} style={{ width: '100%' }} />
-                                {row.image ? (
-                                  <button className="btn" type="button" onClick={() => setVariants(prev => prev.map((r, i) => i === idx ? { ...r, image: '' } : r))}>
-                                    {t('Clear')}
-                                  </button>
-                                ) : null}
-                              </div>
-                              <input className="input" placeholder={t('Label (e.g. Red / XL / 1L)')} value={row.label} onChange={e => {
-                                const v = e.target.value;
-                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, label: v } : r));
-                              }} style={{ width: '100%' }} />
-                              <input className="input" placeholder={t('SKU (e.g. SKU-RED)')} value={row.sku} onChange={e => {
-                                const v = e.target.value;
-                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, sku: v } : r));
-                              }} style={{ width: '100%' }} />
-                              <input className="input" type="number" placeholder={t('Price (e.g. 25.00)')} value={row.price} onChange={e => {
-                                const v = e.target.value;
-                                setVariants(prev => prev.map((r, i) => i === idx ? syncVariantTierTaxFromPrice(r, 'price', v) : r));
-                              }} style={{ width: '100%' }} />
-                              <input className="input" type="number" placeholder={t('Distribution price')} value={row.wholesalePrice} onChange={e => {
-                                const v = e.target.value;
-                                setVariants(prev => prev.map((r, i) => i === idx ? syncVariantTierTaxFromPrice(r, 'wholesalePrice', v) : r));
-                              }} style={{ width: '100%' }} />
-                              <input className="input" type="number" placeholder={t('Warehouse price')} value={row.warehousePrice} onChange={e => {
-                                const v = e.target.value;
-                                setVariants(prev => prev.map((r, i) => i === idx ? syncVariantTierTaxFromPrice(r, 'warehousePrice', v) : r));
-                              }} style={{ width: '100%' }} />
-                              <input className="input" type="number" placeholder={t('Agent price')} value={row.agentPrice} onChange={e => {
-                                const v = e.target.value;
-                                setVariants(prev => prev.map((r, i) => i === idx ? syncVariantTierTaxFromPrice(r, 'agentPrice', v) : r));
-                              }} style={{ width: '100%' }} />
-                              <input className="input" type="number" min="0" max="100" step="0.0001" placeholder={t('Tax %')} value={row.taxRatePercent} onChange={e => {
-                                const v = e.target.value;
-                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, ...syncScopedTaxFieldsFromPercent(v, r.price, 'price') } : r));
-                              }} style={{ width: '100%' }} />
-                              <input className="input" type="number" min="0" step="0.01" placeholder={t('Tax amount')} value={row.taxAmount} onChange={e => {
-                                const v = e.target.value;
-                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, ...syncScopedTaxFieldsFromAmount(v, r.price, 'price') } : r));
-                              }} style={{ width: '100%' }} />
-                              <input className="input" type="number" min="0" max="100" step="0.0001" placeholder={t('Distribution tax %')} value={row.wholesaleTaxRatePercent} onChange={e => {
-                                const v = e.target.value;
-                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, ...syncScopedTaxFieldsFromPercent(v, r.wholesalePrice || wholesalePrice || price, 'wholesalePrice') } : r));
-                              }} style={{ width: '100%' }} />
-                              <input className="input" type="number" min="0" step="0.01" placeholder={t('Distribution tax amount')} value={row.wholesaleTaxAmount} onChange={e => {
-                                const v = e.target.value;
-                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, ...syncScopedTaxFieldsFromAmount(v, r.wholesalePrice || wholesalePrice || price, 'wholesalePrice') } : r));
-                              }} style={{ width: '100%' }} />
-                              <input className="input" type="number" min="0" max="100" step="0.0001" placeholder={t('Warehouse tax %')} value={row.warehouseTaxRatePercent} onChange={e => {
-                                const v = e.target.value;
-                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, ...syncScopedTaxFieldsFromPercent(v, r.warehousePrice || warehousePrice, 'warehousePrice') } : r));
-                              }} style={{ width: '100%' }} />
-                              <input className="input" type="number" min="0" step="0.01" placeholder={t('Warehouse tax amount')} value={row.warehouseTaxAmount} onChange={e => {
-                                const v = e.target.value;
-                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, ...syncScopedTaxFieldsFromAmount(v, r.warehousePrice || warehousePrice, 'warehousePrice') } : r));
-                              }} style={{ width: '100%' }} />
-                              <input className="input" type="number" min="0" max="100" step="0.0001" placeholder={t('Agent tax %')} value={row.agentTaxRatePercent} onChange={e => {
-                                const v = e.target.value;
-                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, ...syncScopedTaxFieldsFromPercent(v, r.agentPrice || agentPrice || wholesalePrice || price, 'agentPrice') } : r));
-                              }} style={{ width: '100%' }} />
-                              <input className="input" type="number" min="0" step="0.01" placeholder={t('Agent tax amount')} value={row.agentTaxAmount} onChange={e => {
-                                const v = e.target.value;
-                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, ...syncScopedTaxFieldsFromAmount(v, r.agentPrice || agentPrice || wholesalePrice || price, 'agentPrice') } : r));
-                              }} style={{ width: '100%' }} />
-                              <input className="input" type="number" placeholder={t('Cost Price')} value={row.costPrice} onChange={e => {
-                                const v = e.target.value;
-                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, costPrice: v } : r));
-                              }} style={{ width: '100%' }} />
-                              <input className="input" type="number" min="0" placeholder={t(`Qty (${currentBranchLabel})`)} value={row.quantity} onChange={e => {
-                                const v = e.target.value;
-                                setVariants(prev => prev.map((r, i) => i === idx ? { ...r, quantity: v } : r));
-                              }} disabled={trackType === 'serialized' || modalMode === 'edit'} style={{ width: '100%' }} />
-                              <button className="btn" onClick={() => setVariants(prev => prev.filter((_, i) => i !== idx))} style={{ minWidth: 96 }}>{t('Remove')}</button>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                      {modalMode === 'edit' ? (
-                        <div className="section-note">
-                          {t('Variant quantities for existing products are managed separately from metadata save so other stock stays untouched.')}
-                        </div>
-                      ) : null}
-                      <button className="btn" onClick={() => setVariants(prev => [...prev, createVariantDraft()])}>{t('Add Variant')}</button>
-                    </div>
-                  )}
-                </div>
               </>
             )}
 
