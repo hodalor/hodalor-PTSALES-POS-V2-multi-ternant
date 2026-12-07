@@ -60,6 +60,7 @@ function AdjustmentsPage() {
   const [variantId, setVariantId] = useState('');
   const [branchId, setBranchId] = useState(currentBranchId);
   const [quantity, setQuantity] = useState(0);
+  const [packName, setPackName] = useState('');
   const [adjustmentType, setAdjustmentType] = useState('increase');
   const [delta, setDelta] = useState(0);
   const [serializedAdjustmentMode, setSerializedAdjustmentMode] = useState('increase');
@@ -133,9 +134,12 @@ function AdjustmentsPage() {
     });
   }, [productQuery, products]);
   const selectedTrackType = String(selectedProduct?.trackType || 'quantity');
+  const selectedPack = (selectedProduct?.packs || []).find((pack) => pack.name === packName) || null;
+  const packFactor = selectedTrackType === 'serialized' || !selectedPack ? 1 : Math.max(1, Math.floor(Number(selectedPack.quantity) || 1));
+  const pieceQuantity = Math.abs(Number(quantity) || 0) * packFactor;
   const effectiveDelta = selectedTrackType === 'serialized'
     ? Number(delta || 0)
-    : (adjustmentType === 'decrease' ? -Math.abs(Number(quantity) || 0) : Math.abs(Number(quantity) || 0));
+    : (adjustmentType === 'decrease' ? -pieceQuantity : pieceQuantity);
   const serializedEntries = useMemo(() => String(serializedEntriesText || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
     const parts = line.split(/[,\t|]/).map(part => part.trim()).filter(Boolean);
     return { imei: parts[0] || '', serialNumber: parts[1] || parts[0] || '' };
@@ -165,15 +169,16 @@ function AdjustmentsPage() {
     inventoryType: inventoryTypeForBranch(branches, createBranchId)
   });
   const remainingAvailable = Math.max(0, availableStock - getReservedLineQuantity(items, productId, variantId));
+  const maxEntry = packFactor > 1 ? Math.floor(remainingAvailable / packFactor) : remainingAvailable;
   const quantityIsCapped = selectedTrackType !== 'serialized' && adjustmentType === 'decrease';
-  const quantityDisabled = selectedTrackType === 'serialized' || (quantityIsCapped && remainingAvailable <= 0);
+  const quantityDisabled = selectedTrackType === 'serialized' || (quantityIsCapped && maxEntry <= 0);
   useEffect(() => {
     if (!quantityIsCapped) return;
     setQuantity((prev) => {
-      if (remainingAvailable > 0 && Number(prev || 0) < 1) return 1;
-      return clampAvailableQuantity(prev, remainingAvailable);
+      if (maxEntry > 0 && Number(prev || 0) < 1) return 1;
+      return clampAvailableQuantity(prev, maxEntry);
     });
-  }, [quantityIsCapped, remainingAvailable]);
+  }, [quantityIsCapped, maxEntry]);
   useEffect(() => { setFBranch(currentBranchId); }, [currentBranchId]);
   useEffect(() => { if (roleLower !== 'superadmin' && roleLower !== 'admin') setFBranch(branchId); }, [roleLower, branchId]);
   useEffect(() => {
@@ -532,6 +537,7 @@ function AdjustmentsPage() {
       }
     }
     setQuantity(0);
+    setPackName('');
     setDelta(0);
     setAdjustmentType('increase');
     setSerializedAdjustmentMode('increase');
@@ -557,8 +563,8 @@ function AdjustmentsPage() {
       toast.show(t('Quantity must be greater than zero'), { type: 'error' });
       return;
     }
-    if (quantityIsCapped && Number(quantity) > remainingAvailable) {
-      toast.show(t('Quantity cannot exceed available stock ({count})', { count: remainingAvailable }), { type: 'error' });
+    if (quantityIsCapped && Number(quantity) > maxEntry) {
+      toast.show(t('Quantity cannot exceed available stock ({count})', { count: selectedPack ? `${maxEntry} ${selectedPack.name}` : remainingAvailable }), { type: 'error' });
       return;
     }
     if (!createBranchId) {
@@ -592,6 +598,7 @@ function AdjustmentsPage() {
       status: 'accepted'
     })]);
     setQuantity(0);
+    setPackName('');
     setDelta(0);
     setAdjustmentType('increase');
     setSerializedAdjustmentMode('increase');
@@ -656,6 +663,7 @@ function AdjustmentsPage() {
                   if (String(value || '').trim()) {
                     setProductId('');
                     setVariantId('');
+                    setPackName('');
                   }
                 }}
                 products={filteredProducts}
@@ -664,6 +672,7 @@ function AdjustmentsPage() {
                 onSelect={(product) => {
                   setProductId(product.id);
                   setVariantId('');
+                  setPackName('');
                   setProductQuery('');
                 }}
               />
@@ -687,30 +696,48 @@ function AdjustmentsPage() {
             </label>
             {selectedTrackType !== 'serialized' ? (
               <>
+                {(selectedProduct?.packs || []).some((pack) => Number(pack.quantity) > 1) && (
+                  <label>
+                    <div className="field-label">{t('Count as')}</div>
+                    <select className="select" value={packName} onChange={(e) => setPackName(e.target.value)}>
+                      <option value="">{t('Individual pieces')}</option>
+                      {(selectedProduct.packs || []).filter((pack) => Number(pack.quantity) > 1).map((pack) => (
+                        <option key={pack.name} value={pack.name}>{pack.name} ({pack.quantity} {t('pieces')})</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label>
-                  <div className="field-label">{t('Quantity')}</div>
+                  <div className="field-label">{selectedPack ? `${t('How many')} ${selectedPack.name}` : t('Quantity')}</div>
                   <input
                     className="input"
                     type="number"
                     min={quantityDisabled ? '0' : '1'}
-                    max={quantityIsCapped ? String(remainingAvailable) : undefined}
+                    max={quantityIsCapped ? String(maxEntry) : undefined}
                     step="1"
                     value={quantity}
                     onChange={(e) => {
                       const next = Number(e.target.value);
                       if (quantityIsCapped) {
-                        setQuantity(clampAvailableQuantity(next, remainingAvailable));
+                        setQuantity(clampAvailableQuantity(next, maxEntry));
                         return;
                       }
                       setQuantity(Number.isFinite(next) ? Math.max(0, next) : 0);
                     }}
-                    placeholder={t('Quantity')}
+                    placeholder={selectedPack ? selectedPack.name : t('Pieces')}
                     disabled={quantityDisabled}
                   />
+                  {selectedPack && Number(quantity) > 0 ? (
+                    <div style={{ marginTop: 4, color: '#0f172a', fontSize: 12, fontWeight: 700 }}>
+                      {Number(quantity)} {selectedPack.name} = {pieceQuantity} {t('pieces')}
+                    </div>
+                  ) : null}
                   {quantityIsCapped ? (
-                    <div style={{ marginTop: 4, color: remainingAvailable > 0 ? '#64748b' : '#b91c1c', fontSize: 12 }}>
-                      {remainingAvailable > 0
-                        ? t('Available: {count}', { count: remainingAvailable })
+                    <div style={{ marginTop: 4, color: maxEntry > 0 ? '#64748b' : '#b91c1c', fontSize: 12 }}>
+                      {maxEntry > 0
+                        ? (selectedPack
+                          ? `${t('Available')}: ${remainingAvailable} ${t('pieces')} (${maxEntry} ${selectedPack.name})`
+                          : t('Available: {count}', { count: remainingAvailable }))
                         : (selectedProduct ? t('No stock available at this branch') : t('Select a product to enter quantity'))}
                     </div>
                   ) : null}

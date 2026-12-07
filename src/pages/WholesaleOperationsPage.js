@@ -238,6 +238,7 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
   const [fromBranchId, setFromBranchId] = useState(scopedBranchOptions[0]?.id || '');
   const [toBranchId, setToBranchId] = useState(scopedBranchOptions.find(branch => String(branch.id) !== String(scopedBranchOptions[0]?.id || ''))?.id || '');
   const [qty, setQty] = useState(1);
+  const [packName, setPackName] = useState('');
   const [cost, setCost] = useState('');
   const [requestedAmount, setRequestedAmount] = useState('');
   const [adjustmentType, setAdjustmentType] = useState('increase');
@@ -339,13 +340,22 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
     inventoryType: sourceInventoryType
   });
   const remainingAvailable = Math.max(0, availableStock - getReservedLineQuantity(items, productId, variantId));
-  const quantityDisabled = selectedTrackType === 'serialized' || (quantityIsCapped && remainingAvailable <= 0);
+  const selectedPack = operationType === 'transfer'
+    ? ((selectedProduct?.packs || []).find((pack) => pack.name === packName) || null)
+    : null;
+  const packFactor = operationType !== 'transfer' || selectedTrackType === 'serialized' || !selectedPack
+    ? 1
+    : Math.max(1, Math.floor(Number(selectedPack.quantity) || 1));
+  const pieceQuantity = Math.abs(Number(qty) || 0) * packFactor;
+  const maxEntry = packFactor > 1 ? Math.floor(remainingAvailable / packFactor) : remainingAvailable;
+  const quantityDisabled = selectedTrackType === 'serialized' || (quantityIsCapped && maxEntry <= 0);
 
   useEffect(() => {
     if (!isCreateOpen) return;
     setProductId('');
     setProductQuery('');
     setVariantId('');
+    setPackName('');
     setTransactionTitle('');
   }, [isCreateOpen]);
 
@@ -358,10 +368,10 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
   useEffect(() => {
     if (!quantityIsCapped || selectedTrackType === 'serialized') return;
     setQty((prev) => {
-      if (remainingAvailable > 0 && Number(prev || 0) < 1) return 1;
-      return clampAvailableQuantity(prev, remainingAvailable);
+      if (maxEntry > 0 && Number(prev || 0) < 1) return 1;
+      return clampAvailableQuantity(prev, maxEntry);
     });
-  }, [quantityIsCapped, remainingAvailable, selectedTrackType]);
+  }, [quantityIsCapped, maxEntry, selectedTrackType]);
 
   useEffect(() => {
     defaultBranchIdRef.current = scopedBranchOptions[0]?.id || '';
@@ -600,6 +610,7 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
     setProductQuery('');
     setVariantId('');
     setQty(1);
+    setPackName('');
     setCost('');
     setRequestedAmount('');
     setAdjustmentType('increase');
@@ -888,6 +899,7 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
         const track = productTrackType(product);
         setProductId(product.id);
         setVariantId(scanned.variantId || '');
+        setPackName('');
         setProductQuery('');
         if (track === 'quantity') {
           setQty(1);
@@ -947,8 +959,8 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
       toast.show(t('Quantity must be greater than zero'), { type: 'error' });
       return;
     }
-    if (quantityIsCapped && Number(qty) > remainingAvailable) {
-      toast.show(t('Quantity cannot exceed available stock ({count})', { count: remainingAvailable }), { type: 'error' });
+    if (quantityIsCapped && Number(qty) > maxEntry) {
+      toast.show(t('Quantity cannot exceed available stock ({count})', { count: selectedPack ? `${maxEntry} ${selectedPack.name}` : remainingAvailable }), { type: 'error' });
       return;
     }
     if (usesSerializedSelection && serializedUnits.filter(unit => unit.selected).length !== Number(qty)) {
@@ -963,7 +975,8 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
       lineId: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
       productId,
       variantId: variantId || '',
-      qty: Number(qty),
+      qty: pieceQuantity,
+      entryLabel: selectedPack ? `${Number(qty)} ${selectedPack.name}` : '',
       unitIds: usesSerializedSelection ? serializedUnits.filter(unit => unit.selected).map(unit => unit._id) : [],
       selectedUnits: usesSerializedSelection ? serializedUnits.filter(unit => unit.selected).map(unit => ({ unitId: unit._id, imei: unit.imei || '', serialNumber: unit.serialNumber || '' })) : [],
       serializedEntries: selectedTrackType === 'serialized' && !usesSerializedSelection ? serializedEntries : [],
@@ -977,6 +990,7 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
     })]);
     setVariantId('');
     setQty(1);
+    setPackName('');
     setCost('');
     setRequestedAmount('');
     setAdjustmentType('increase');
@@ -1006,8 +1020,8 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
       toast.show(t('Quantity must be greater than zero'), { type: 'error' });
       return;
     }
-    if (!nextItems && quantityIsCapped && Number(qty) > remainingAvailable) {
-      toast.show(t('Quantity cannot exceed available stock ({count})', { count: remainingAvailable }), { type: 'error' });
+    if (!nextItems && quantityIsCapped && Number(qty) > maxEntry) {
+      toast.show(t('Quantity cannot exceed available stock ({count})', { count: selectedPack ? `${maxEntry} ${selectedPack.name}` : remainingAvailable }), { type: 'error' });
       return;
     }
     if (!nextItems && !reason.trim()) {
@@ -1054,7 +1068,7 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
       operationType,
       productId: nextItems ? nextItems[0]?.productId : productId,
       variantId: nextItems ? (nextItems[0]?.variantId || undefined) : (variantId || undefined),
-      qty: nextItems ? Number(nextItems.reduce((sum, item) => sum + Number(item.qty || 0), 0)) : Number(qty),
+      qty: nextItems ? Number(nextItems.reduce((sum, item) => sum + Number(item.qty || 0), 0)) : pieceQuantity,
       cost: Number(cost || 0),
       requestedAmount: Number(requestedAmount || 0),
       adjustmentType,
@@ -1074,7 +1088,7 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
         lineId: '1',
         productId,
         variantId: variantId || '',
-        qty: Number(qty),
+        qty: pieceQuantity,
         unitIds: usesSerializedSelection ? serializedUnits.filter(unit => unit.selected).map(unit => unit._id) : [],
         selectedUnits: usesSerializedSelection ? serializedUnits.filter(unit => unit.selected).map(unit => ({ unitId: unit._id, imei: unit.imei || '', serialNumber: unit.serialNumber || '' })) : [],
         serializedEntries: selectedTrackType === 'serialized' && !usesSerializedSelection ? serializedEntries : [],
@@ -1320,6 +1334,7 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
                   if (String(value || '').trim()) {
                     setProductId('');
                     setVariantId('');
+                    setPackName('');
                   }
                 }}
                 products={filteredProducts}
@@ -1328,6 +1343,7 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
                 onSelect={(product) => {
                   setProductId(product.id);
                   setVariantId('');
+                  setPackName('');
                   setProductQuery('');
                   if (productTrackType(product) === 'quantity') focusQtyInput();
                   else focusProductSearch();
@@ -1382,19 +1398,30 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
               </label>
             )}
 
+            {operationType === 'transfer' && selectedTrackType !== 'serialized' && (selectedProduct?.packs || []).some((pack) => Number(pack.quantity) > 1) && (
+              <label>
+                <div style={{ marginBottom: 6, color: '#94a3b8' }}>{t('Count as')}</div>
+                <select className="select" value={packName} onChange={(e) => setPackName(e.target.value)} style={{ width: '100%' }}>
+                  <option value="">{t('Individual pieces')}</option>
+                  {(selectedProduct.packs || []).filter((pack) => Number(pack.quantity) > 1).map((pack) => (
+                    <option key={pack.name} value={pack.name}>{pack.name} ({pack.quantity} {t('pieces')})</option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
-              <div style={{ marginBottom: 6, color: '#94a3b8' }}>{t('Quantity')}</div>
+              <div style={{ marginBottom: 6, color: '#94a3b8' }}>{selectedPack ? `${t('How many')} ${selectedPack.name}` : t('Quantity')}</div>
               <input
                 ref={qtyInputRef}
                 className="input"
                 type="number"
                 min={quantityDisabled ? '0' : '1'}
-                max={quantityIsCapped ? String(remainingAvailable) : undefined}
+                max={quantityIsCapped ? String(maxEntry) : undefined}
                 value={qty}
                 onChange={(e) => {
                   const next = Number(e.target.value);
                   if (quantityIsCapped) {
-                    setQty(clampAvailableQuantity(next, remainingAvailable));
+                    setQty(clampAvailableQuantity(next, maxEntry));
                     return;
                   }
                   setQty(Number.isFinite(next) ? Math.max(0, next) : 0);
@@ -1405,11 +1432,19 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
                   addCurrentItem();
                 }}
                 disabled={quantityDisabled}
+                placeholder={selectedPack ? selectedPack.name : t('Pieces')}
               />
+              {selectedPack && Number(qty) > 0 ? (
+                <div style={{ marginTop: 4, color: '#0f172a', fontSize: 12, fontWeight: 700 }}>
+                  {Number(qty)} {selectedPack.name} = {pieceQuantity} {t('pieces')}
+                </div>
+              ) : null}
               {quantityIsCapped ? (
-                <div style={{ marginTop: 4, color: remainingAvailable > 0 ? '#64748b' : '#b91c1c', fontSize: 12 }}>
-                  {remainingAvailable > 0
-                    ? t('Available: {count}', { count: remainingAvailable })
+                <div style={{ marginTop: 4, color: maxEntry > 0 ? '#64748b' : '#b91c1c', fontSize: 12 }}>
+                  {maxEntry > 0
+                    ? (selectedPack
+                      ? `${t('Available')}: ${remainingAvailable} ${t('pieces')} (${maxEntry} ${selectedPack.name})`
+                      : t('Available: {count}', { count: remainingAvailable }))
                     : (selectedProduct ? t('No stock available at this branch') : t('Select a product to enter quantity'))}
                 </div>
               ) : null}
@@ -1584,7 +1619,7 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
                             </div>
                           )}
                         </td>
-                        <td>{item.qty}</td>
+                        <td>{item.entryLabel ? `${item.entryLabel} (${item.qty} ${t('pieces')})` : item.qty}</td>
                         <td>{Array.isArray(item.unitIds) && item.unitIds.length > 0 ? item.unitIds.length : (Array.isArray(item.serializedEntries) && item.serializedEntries.length > 0 ? item.serializedEntries.length : '—')}</td>
                         <td>{item.reason || item.remark || '—'}</td>
                         <td><button className="btn" onClick={() => removeItem(item.lineId)}>{t('Remove')}</button></td>

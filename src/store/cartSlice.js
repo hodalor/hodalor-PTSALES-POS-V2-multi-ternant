@@ -90,6 +90,7 @@ const cartSlice = createSlice({
           && String(i.productId || '') === String(itemPayload.productId || '')
           && String(i.variantId || '') === String(itemPayload.variantId || '')
           && String(i.priceTier || 'retail') === String(itemPayload.priceTier || 'retail')
+          && String(i.packName || '') === String(itemPayload.packName || '')
           && String(i.unitId || '') === String(itemPayload.unitId || '')
         );
         if (existingIndex >= 0) {

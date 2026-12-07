@@ -9,6 +9,7 @@ import { buildBrandedReceiptHtml, printReceiptHtml } from '../utils/print';
 import { escposReceipt, escposOpenDrawer, downloadText } from '../utils/escpos';
 import { buildInvoiceA4Html, printInvoiceA4 } from '../utils/invoicePrint';
 import { useToast } from '../components/ToastProvider';
+import { describePackStock } from '../utils/packs';
 import { formatCurrency } from '../utils/currency';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { addAudit } from '../store/auditSlice';
@@ -55,6 +56,12 @@ function cartAffectedProductIds(items = []) {
   return Array.from(new Set(ids));
 }
 
+function cartPieceQty(item) {
+  const count = Math.max(0, Number(item?.quantity) || 0);
+  const piecesEach = Math.max(1, Math.floor(Number(item?.piecesPerUnit) || 1));
+  return count * piecesEach;
+}
+
 function toSalePayloadItem(item, selectedPriceTier) {
   if (isComboLine(item)) {
     return {
@@ -75,13 +82,15 @@ function toSalePayloadItem(item, selectedPriceTier) {
       soldUnits: []
     };
   }
+  const pieces = Math.max(1, cartPieceQty(item));
+  const lineTotal = (Number(item.price) || 0) * (Number(item.quantity) || 1);
   return {
     name: item.name,
     brand: item.brand || '',
     sku: item.sku,
     spec: item.spec,
-    qty: item.quantity,
-    price: item.price,
+    qty: pieces,
+    price: lineTotal / pieces,
     taxRatePercent: Number(item.taxRatePercent || 0),
     taxAmount: Number(item.taxAmount || 0),
     priceTier: item.priceTier || selectedPriceTier,
@@ -514,7 +523,8 @@ function PosPage({ mode = 'retail' }) {
             attributes: p.attributes,
             unitKind: p.unitKind, unitValue: p.unitValue, unitSymbol: p.unitSymbol, sizeLabel: p.sizeLabel, shoeSize: p.shoeSize,
             allowCredit: p.allowCredit !== false,
-            minimumCreditPercentage: Number(p.minimumCreditPercentage || 0)
+            minimumCreditPercentage: Number(p.minimumCreditPercentage || 0),
+            packs: Array.isArray(p.packs) ? p.packs : []
           });
         });
       } else {
@@ -1194,13 +1204,15 @@ function PosPage({ mode = 'retail' }) {
   function getVisibleStockBadge(p) {
     const visible = Number(visibleStockForProduct(p) || 0);
     const lowStock = Number(p.lowStock ?? 0);
+    const breakdown = describePackStock(visible, p.packs);
+    const stockLabel = breakdown ? `${t('Stock')}: ${visible} (${breakdown})` : `${t('Stock')}: ${visible}`;
     if (visible <= 0) {
       return { text: t('Out of stock'), color: '#ef4444' };
     }
     if (lowStock > 0 && visible <= lowStock) {
-      return { text: `${t('Stock')}: ${visible} • ${t('Low')}`, color: '#ef4444' };
+      return { text: `${stockLabel} • ${t('Low')}`, color: '#ef4444' };
     }
-    return { text: `${t('Stock')}: ${visible}`, color: undefined };
+    return { text: stockLabel, color: undefined };
   }
 
   function getAvailableStockForBranch(p) {
@@ -1316,7 +1328,7 @@ function PosPage({ mode = 'retail' }) {
   const overrideTaxRatePercent = canOverrideTax && taxOverridePct !== '' ? Math.max(0, Math.min(100, Number(taxOverridePct))) : null;
   const taxRate = overrideTaxRatePercent != null ? (overrideTaxRatePercent / 100) : null;
   const estimatedCostTotal = cart.items.reduce((sum, item) => {
-    return sum + ((Number(item.costPrice || 0) || 0) * (Number(item.quantity || 0) || 0));
+    return sum + ((Number(item.costPrice || 0) || 0) * cartPieceQty(item));
   }, 0);
   const maxRedeemPct = Math.max(0, Math.min(100, Number(settings.loyaltyMaxRedeemPercent ?? 50)));
   const redeemValue = Number(settings.loyaltyRedeemValue || 0);
@@ -1524,7 +1536,8 @@ function PosPage({ mode = 'retail' }) {
     }
   }
 
-  async function addToCart(p) {
+  async function addToCart(p, pieceCount = 1, packName = '', packPrice = 0) {
+    const sellQty = Math.max(1, Math.floor(Number(pieceCount) || 1));
     const available = getAvailableStockForBranch(p);
     const visible = visibleStockForProduct(p);
     const decisionAvailable = getEffectiveTrackType(p) === 'serialized' ? visible : available;
@@ -1533,9 +1546,12 @@ function PosPage({ mode = 'retail' }) {
         String(item.productId || '') === String(p.productId || p.id || '')
         && String(item.variantId || '') === String(p.variantId || '')
       )
-      .reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
-    if (decisionAvailable - inCart <= 0) {
-      toast.show('Out of stock for current branch', { type: 'error' });
+      .reduce((sum, item) => sum + cartPieceQty(item), 0);
+    const remaining = decisionAvailable - inCart;
+    if (remaining < sellQty) {
+      toast.show(packName
+        ? `A ${packName} needs ${sellQty} pieces. Only ${Math.max(0, remaining)} left.`
+        : 'Out of stock for current branch', { type: 'error' });
       return;
     }
     if (getEffectiveTrackType(p) === 'serialized') {
@@ -1550,12 +1566,16 @@ function PosPage({ mode = 'retail' }) {
       loadSerializedUnits(p, '', 1, 25);
       return;
     }
-    const spec = productSpec(p);
+    const namedPack = String(packName || '').trim();
+    const piecePrice = Number(p.price) || 0;
+    const explicitPackPrice = Number(packPrice);
+    const onePackPrice = namedPack && explicitPackPrice > 0 ? explicitPackPrice : piecePrice * sellQty;
+    const spec = namedPack ? `${sellQty} pieces removed from stock` : productSpec(p);
     addItemToCart({
-      name: p.name,
+      name: namedPack ? `${p.name} — ${namedPack}` : p.name,
       brand: p.brand || getProductBrand(p),
       sku: p.sku,
-      price: p.price,
+      price: namedPack ? onePackPrice : piecePrice,
       taxRatePercent: Number(p.taxRatePercent || 0),
       taxAmount: Number(p.taxAmount || 0),
       priceTier: selectedPriceTier,
@@ -1564,8 +1584,14 @@ function PosPage({ mode = 'retail' }) {
       minimumCreditPercentage: Number(p.minimumCreditPercentage || 0),
       spec,
       productId: p.productId || p.id,
-      variantId: p.variantId || null
+      variantId: p.variantId || null,
+      quantity: namedPack ? 1 : sellQty,
+      piecesPerUnit: namedPack ? sellQty : 1,
+      packName: namedPack,
+      lineType: namedPack ? 'pack' : '',
+      costPrice: Number(p.costPrice || 0)
     });
+    if (namedPack) toast.show(`Added 1 ${namedPack} for ${onePackPrice}. Stock removes ${sellQty} pieces.`, { type: 'success' });
   }
 
   function addPaymentRow() {
@@ -2053,7 +2079,7 @@ function PosPage({ mode = 'retail' }) {
               variantId: i.variantId || null,
               branchId: activeBranchId,
               inventoryType,
-              delta: -i.quantity,
+              delta: -cartPieceQty(i),
               syncPending: !savedOnlineSale
             }));
           }
@@ -2628,8 +2654,12 @@ function PosPage({ mode = 'retail' }) {
         )}
         {view === 'grid' ? (
           <div className="product-grid">
-            {filtered.map(p => (
-              <button key={p.id} onClick={() => addToCart(p)} className="product-card">
+            {filtered.map(p => {
+              const sellPacks = getEffectiveTrackType(p) === 'serialized'
+                ? []
+                : (Array.isArray(p.packs) ? p.packs.filter((pack) => Number(pack.quantity) > 1) : []);
+              return (
+              <div key={p.id} className="product-card" onClick={() => sellPacks.length === 0 && addToCart(p)} style={sellPacks.length ? { cursor: 'default' } : { cursor: 'pointer' }}>
                 {p.image && <img src={p.image} alt={p.name} className="product-img" />}
                 <div className="product-name">{p.name}</div>
                 {p.variantLabel ? <div className="product-sku" style={{ color: '#64748b' }}>Variant: {p.variantLabel}</div> : null}
@@ -2640,13 +2670,26 @@ function PosPage({ mode = 'retail' }) {
                 <div className="product-stock" style={{ color: getVisibleStockBadge(p).color }}>
                   {getVisibleStockBadge(p).text}
                 </div>
-              </button>
-            ))}
+                {sellPacks.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }} onClick={(event) => event.stopPropagation()}>
+                    <button type="button" className="btn" onClick={() => addToCart(p, 1)}>{t('1 piece')}</button>
+                    {sellPacks.map((pack) => (
+                      <button key={pack.name} type="button" className="btn" onClick={() => addToCart(p, pack.quantity, pack.name, pack.price)}>{pack.name}{Number(pack.price) > 0 ? ` ${formatCurrency(pack.price, settings)}` : ''}</button>
+                    ))}
+                  </div>
+                )}
+              </div>
+              );
+            })}
           </div>
         ) : (
           <div className="product-list">
-            {filtered.map(p => (
-              <button key={p.id} onClick={() => addToCart(p)} className="product-list-item">
+            {filtered.map(p => {
+              const sellPacks = getEffectiveTrackType(p) === 'serialized'
+                ? []
+                : (Array.isArray(p.packs) ? p.packs.filter((pack) => Number(pack.quantity) > 1) : []);
+              return (
+              <div key={p.id} className="product-list-item" onClick={() => sellPacks.length === 0 && addToCart(p)} style={sellPacks.length ? { cursor: 'default' } : { cursor: 'pointer' }}>
                 {p.image ? <img src={p.image} alt={p.name} className="thumb" /> : <div className="thumb-placeholder">---</div>}
                 <div className="meta">
                   <div className="details">
@@ -2655,14 +2698,23 @@ function PosPage({ mode = 'retail' }) {
                     {p.brand ? <div className="sku" style={{ color: '#64748b' }}>{p.brand}</div> : null}
                     {productSpec(p) && <div className="sku" style={{ color: '#64748b' }}>{productSpec(p)}</div>}
                     <div className="sku">{p.sku}</div>
+                    {sellPacks.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }} onClick={(event) => event.stopPropagation()}>
+                        <button type="button" className="btn" onClick={() => addToCart(p, 1)}>{t('1 piece')}</button>
+                        {sellPacks.map((pack) => (
+                          <button key={pack.name} type="button" className="btn" onClick={() => addToCart(p, pack.quantity, pack.name, pack.price)}>{pack.name}{Number(pack.price) > 0 ? ` ${formatCurrency(pack.price, settings)}` : ''}</button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                   <div className="stock" style={{ color: getVisibleStockBadge(p).color }}>
                     {getVisibleStockBadge(p).text}
                   </div>
                 </div>
                 <div className="price">{formatCurrency(p.price, settings)}</div>
-              </button>
-            ))}
+              </div>
+              );
+            })}
           </div>
         )}
         </div>
@@ -2947,7 +2999,19 @@ function PosPage({ mode = 'retail' }) {
                     setCartItemQuantity(item.id, requested);
                     return;
                   }
-                  setCartItemQuantity(item.id, Number(e.target.value));
+                  const piecesEach = Math.max(1, Math.floor(Number(item.piecesPerUnit) || 1));
+                  const product = products.find((row) => String(row.id || '') === String(item.productId || ''));
+                  const available = product ? getBranchStock(item.variantId ? ((product.variants || []).find((row) => String(row.id) === String(item.variantId)) || product) : product, stockBranchId, inventoryType) : Infinity;
+                  const otherPieces = cart.items
+                    .filter((row) => row.id !== item.id && String(row.productId || '') === String(item.productId || '') && String(row.variantId || '') === String(item.variantId || ''))
+                    .reduce((sum, row) => sum + cartPieceQty(row), 0);
+                  if (requested * piecesEach > available - otherPieces) {
+                    toast.show(item.packName
+                      ? `Not enough pieces for ${requested} ${item.packName}. Each one removes ${piecesEach} pieces.`
+                      : 'Not enough stock for that quantity', { type: 'error' });
+                    return;
+                  }
+                  setCartItemQuantity(item.id, requested);
                 }}
                 className="input pos-cart-qty"
                 disabled={group.serialized}
@@ -2963,7 +3027,7 @@ function PosPage({ mode = 'retail' }) {
                       setCartItemPricing({ id: unit.id, priceTier: tier, price: nextPrice });
                     });
                   }}
-                  disabled={isComboLine(item) || priceTierOptions.length <= 1}
+                  disabled={isComboLine(item) || !!item.packName || priceTierOptions.length <= 1}
                 >
                   {priceTierOptions.map((option) => (
                     <option key={option.value} value={option.value}>{option.label}</option>

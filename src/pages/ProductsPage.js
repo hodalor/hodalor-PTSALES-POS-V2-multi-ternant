@@ -18,6 +18,7 @@ import OfflineQueueIndicator from '../components/OfflineQueueIndicator';
 import { getAllowedPriceTiers, getDisplayPrice, getDisplayPriceRange, getPreferredPriceTier } from '../utils/priceVisibility';
 import { setAllSettings } from '../store/settingsSlice';
 import { refreshAffectedProducts } from '../utils/inventoryRefresh';
+import { resolvePackRows } from '../utils/packs';
 import { useAppLanguage } from '../utils/localization';
 import { calculateTaxAmountFromPercent, calculateTaxPercentFromAmount, normalizeTaxConfig } from '../utils/productTax';
 import { getProductBrand, getProductSearchText } from '../utils/productSearch';
@@ -636,7 +637,12 @@ function ProductsPage() {
     setPacksOpen(hasPacks);
     setVariantsOpen(hasVars);
     setAttrs(hasAttrs ? p.attributes.map(a => ({ key: a.key, value: a.value })) : [{ key: '', value: '' }]);
-    setPacks(hasPacks ? p.packs.map(pk => ({ name: pk.name, quantity: String(pk.quantity) })) : [{ name: '', quantity: '' }]);
+    setPacks(hasPacks ? p.packs.map(pk => ({
+      name: pk.name,
+      quantity: String(pk.containsName ? (pk.containsCount || pk.quantity) : pk.quantity),
+      containsName: pk.containsName || '',
+      price: Number(pk.price) > 0 ? String(pk.price) : ''
+    })) : [{ name: '', quantity: '', containsName: '', price: '' }]);
     setVariants(hasVars ? p.variants.map(v => createVariantDraft({
       id: v.id,
       label: v.label,
@@ -871,15 +877,8 @@ function ProductsPage() {
     if (!sku.trim()) errors.push('SKU is required');
     if (!price || Number(price) <= 0) errors.push('Price is required and must be > 0');
 
-    for (let i = 0; i < packs.length; i++) {
-        const p = packs[i];
-        const hasName = p.name && p.name.trim();
-        const hasQty = p.quantity && Number(p.quantity) > 0;
-        const isEmpty = !hasName && !p.quantity;
-        if (isEmpty) continue;
-        if (hasName && !hasQty) errors.push(`Pack #${i+1}: Quantity is required`);
-        else if (!hasName && hasQty) errors.push(`Pack #${i+1}: Name is required`);
-    }
+    const resolvedPacks = resolvePackRows(packs);
+    if (resolvedPacks.error) errors.push(resolvedPacks.error);
 
     for (let i = 0; i < variants.length; i++) {
         const v = variants[i];
@@ -974,7 +973,7 @@ function ProductsPage() {
                 sizeLabel: unitKind === 'size' ? sizeLabel.trim() : '',
                 shoeSize: unitKind === 'shoe' ? shoeSize.trim() : '',
                 attributes: cleanAttrs,
-                packs: (packs || []).filter(p => p.name && Number(p.quantity) > 0).map(p => ({ name: p.name.trim(), quantity: Number(p.quantity) })),
+                packs: resolvedPacks.packs || [],
                 variants: (variants || []).filter(v => v.label).map(v => {
                   const stockMaps = trackType === 'serialized'
                     ? buildVariantStockMaps(0, '', currentInventoryType)
@@ -1150,7 +1149,7 @@ function ProductsPage() {
             sizeLabel: unitKind === 'size' ? sizeLabel.trim() : '',
             shoeSize: unitKind === 'shoe' ? shoeSize.trim() : '',
             attributes: cleanAttrs,
-            packs: (packs || []).filter(p => p.name && Number(p.quantity) > 0).map(p => ({ name: p.name.trim(), quantity: Number(p.quantity) })),
+            packs: resolvedPacks.packs || [],
             variants: variantsLocal
         };
         const sameImage = String(imagePreview || '') === String(original?.image || '');
@@ -2285,22 +2284,51 @@ function ProductsPage() {
                   {packsOpen && (
                     <div style={{ marginTop: 12, display: 'grid', gap: 8 }}>
                       <div className="section-note">
-                        {t('Use packs when you sell in multiples (e.g. Carton of 12). POS can use this for faster entry.')}
+                        {t('Say what is inside. A Pack can be 12 pieces. A Carton can be 10 Packs. The system counts the pieces, so you do not multiply them yourself. Inventory stays in pieces. A full pack stays whole until one piece is sold out of it.')}
                       </div>
-                      {packs.map((row, idx) => (
-                        <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 140px auto', gap: 8 }}>
-                          <input className="input" placeholder={t('Name (e.g. Carton)')} value={row.name} onChange={e => {
-                            const v = e.target.value;
-                            setPacks(prev => prev.map((r, i) => i === idx ? { ...r, name: v } : r));
-                          }} />
-                          <input className="input" type="number" min="1" placeholder={t('Qty (e.g. 12)')} value={row.quantity} onChange={e => {
-                            const v = e.target.value;
-                            setPacks(prev => prev.map((r, i) => i === idx ? { ...r, quantity: v } : r));
-                          }} />
-                          <button className="btn" onClick={() => setPacks(prev => prev.filter((_, i) => i !== idx))}>{t('Remove')}</button>
+                      {packs.map((row, idx) => {
+                        const otherPacks = packs.filter((item, itemIndex) => itemIndex !== idx && String(item.name || '').trim());
+                        const saved = (resolvePackRows(packs).packs || []).find((item) => item.name === String(row.name || '').trim());
+                        const entered = Number(row.quantity || 0);
+                        const piecePreview = row.containsName && saved ? saved.quantity : 0;
+                        return (
+                        <div key={idx} style={{ display: 'grid', gap: 6 }}>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 170px 130px auto', gap: 8 }}>
+                            <input className="input" placeholder={t('Name (e.g. Carton)')} value={row.name} onChange={e => {
+                              const v = e.target.value;
+                              setPacks(prev => prev.map((r, i) => i === idx ? { ...r, name: v } : r));
+                            }} />
+                            <select className="select" value={row.containsName || ''} onChange={e => {
+                              const v = e.target.value;
+                              setPacks(prev => prev.map((r, i) => i === idx ? { ...r, containsName: v } : r));
+                            }}>
+                              <option value="">{t('Pieces')}</option>
+                              {otherPacks.map((item) => (
+                                <option key={item.name} value={item.name}>{t('Made of')} {item.name}</option>
+                              ))}
+                            </select>
+                            <input className="input" type="number" min="1" placeholder={row.containsName ? t('How many') : t('Pieces inside')} value={row.quantity} onChange={e => {
+                              const v = e.target.value;
+                              setPacks(prev => prev.map((r, i) => i === idx ? { ...r, quantity: v } : r));
+                            }} />
+                            <button className="btn" onClick={() => setPacks(prev => prev.filter((_, i) => i !== idx))}>{t('Remove')}</button>
+                          </div>
+                          <div style={{ display: 'grid', gridTemplateColumns: '180px 1fr', gap: 8, alignItems: 'center' }}>
+                            <input className="input" type="number" min="0" step="0.01" placeholder={t('Selling price')} value={row.price || ''} onChange={e => {
+                              const v = e.target.value;
+                              setPacks(prev => prev.map((r, i) => i === idx ? { ...r, price: v } : r));
+                            }} />
+                            <div style={{ color: '#cbd5e1', fontSize: 12, fontWeight: 700 }}>
+                              {piecePreview > 0 ? `${entered} ${row.containsName} = ${piecePreview} ${t('pieces')}. ` : ''}
+                              {Number(row.price) > 0
+                                ? t('This price is charged for one full pack. Stock still removes every piece inside it.')
+                                : t('Leave the price empty to charge the piece price times the pieces inside.')}
+                            </div>
+                          </div>
                         </div>
-                      ))}
-                      <button className="btn" onClick={() => setPacks(prev => [...prev, { name: '', quantity: '' }])}>{t('Add Pack')}</button>
+                        );
+                      })}
+                      <button className="btn" onClick={() => setPacks(prev => [...prev, { name: '', quantity: '', containsName: '', price: '' }])}>{t('Add Pack')}</button>
                     </div>
                   )}
                 </div>

@@ -112,6 +112,7 @@ function TransfersPage() {
   const [fromId, setFromId] = useState(currentBranchId || branches[0]?.id || '');
   const [toId, setToId] = useState(branches.find(b => b.id !== currentBranchId)?.id || branches[1]?.id || branches[0]?.id || '');
   const [qty, setQty] = useState(1);
+  const [packName, setPackName] = useState('');
   const [transactionTitle, setTransactionTitle] = useState('');
   const [requestRemark, setRequestRemark] = useState('');
   const [saving, setSaving] = useState(false);
@@ -267,21 +268,26 @@ function TransfersPage() {
     inventoryType: inventoryTypeForBranch(fromId)
   });
   const remainingAvailable = Math.max(0, availableStock - getReservedLineQuantity(items, productId, variantId));
+  const selectedPack = (selectedProduct?.packs || []).find((pack) => pack.name === packName) || null;
+  const packFactor = selectedTrackType === 'serialized' || !selectedPack ? 1 : Math.max(1, Math.floor(Number(selectedPack.quantity) || 1));
+  const pieceQuantity = Math.abs(Number(qty) || 0) * packFactor;
+  const maxEntry = packFactor > 1 ? Math.floor(remainingAvailable / packFactor) : remainingAvailable;
   const quantityIsCapped = selectedTrackType !== 'serialized';
-  const quantityDisabled = selectedTrackType === 'serialized' || remainingAvailable <= 0;
+  const quantityDisabled = selectedTrackType === 'serialized' || maxEntry <= 0;
   const selectedSerializedUnits = useMemo(() => serializedUnits.filter(unit => unit.selected).map(unit => ({ unitId: unit._id, imei: unit.imei || '', serialNumber: unit.serialNumber || '' })), [serializedUnits]);
   useEffect(() => {
     if (!quantityIsCapped) return;
     setQty((prev) => {
-      if (remainingAvailable > 0 && Number(prev || 0) < 1) return 1;
-      return clampAvailableQuantity(prev, remainingAvailable);
+      if (maxEntry > 0 && Number(prev || 0) < 1) return 1;
+      return clampAvailableQuantity(prev, maxEntry);
     });
-  }, [quantityIsCapped, remainingAvailable]);
+  }, [quantityIsCapped, maxEntry]);
   useEffect(() => {
     if (!openModal) return;
     setProductId('');
     setProductQuery('');
     setVariantId('');
+    setPackName('');
     setTransactionTitle('');
   }, [openModal]);
   const baseTransfers = useMemo(() => audit.filter(e => e.actionType === 'stock_transfer'), [audit]);
@@ -338,8 +344,8 @@ function TransfersPage() {
       toast.show(t('Check product, branches and quantity'), { type: 'error' });
       return;
     }
-    if (!nextItems && quantityIsCapped && Number(qty) > remainingAvailable) {
-      toast.show(t('Quantity cannot exceed available stock ({count})', { count: remainingAvailable }), { type: 'error' });
+    if (!nextItems && quantityIsCapped && Number(qty) > maxEntry) {
+      toast.show(t('Quantity cannot exceed available stock ({count})', { count: selectedPack ? `${maxEntry} ${selectedPack.name}` : remainingAvailable }), { type: 'error' });
       return;
     }
     if (!nextItems && selectedTrackType === 'serialized' && serializedUnits.filter(unit => unit.selected).length !== Number(qty)) {
@@ -357,7 +363,7 @@ function TransfersPage() {
       lineId: '1',
       productId,
       variantId: variantId || '',
-      qty: Number(qty),
+      qty: pieceQuantity,
       unitIds: selectedTrackType === 'serialized' ? serializedUnits.filter(unit => unit.selected).map(unit => unit._id) : [],
       selectedUnits: selectedTrackType === 'serialized' ? selectedSerializedUnits : [],
       remark,
@@ -416,6 +422,7 @@ function TransfersPage() {
       items: namedItems
     }));
     setQty(1);
+    setPackName('');
     setVariantId('');
     setTransactionTitle('');
     setRequestRemark('');
@@ -516,6 +523,7 @@ function TransfersPage() {
         const track = productTrackType(product);
         setProductId(product.id);
         setVariantId(scanned.variantId || '');
+        setPackName('');
         setProductQuery('');
         if (track === 'quantity') {
           setQty(1);
@@ -560,8 +568,8 @@ function TransfersPage() {
       toast.show(t('Check product, branches and quantity'), { type: 'error' });
       return;
     }
-    if (quantityIsCapped && Number(qty) > remainingAvailable) {
-      toast.show(t('Quantity cannot exceed available stock ({count})', { count: remainingAvailable }), { type: 'error' });
+    if (quantityIsCapped && Number(qty) > maxEntry) {
+      toast.show(t('Quantity cannot exceed available stock ({count})', { count: selectedPack ? `${maxEntry} ${selectedPack.name}` : remainingAvailable }), { type: 'error' });
       return;
     }
     if (selectedTrackType === 'serialized' && serializedUnits.filter(unit => unit.selected).length !== Number(qty)) {
@@ -572,13 +580,15 @@ function TransfersPage() {
       lineId: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
       productId,
       variantId: variantId || '',
-      qty: Number(qty),
+      qty: pieceQuantity,
+      entryLabel: selectedPack ? `${Number(qty)} ${selectedPack.name}` : '',
       unitIds: selectedTrackType === 'serialized' ? serializedUnits.filter(unit => unit.selected).map(unit => unit._id) : [],
       selectedUnits: selectedTrackType === 'serialized' ? selectedSerializedUnits : [],
       remark: '',
       status: 'accepted'
     })]);
     setQty(1);
+    setPackName('');
     setVariantId('');
     setSerializedUnits([]);
     setSerializedUnitsQuery('');
@@ -990,6 +1000,7 @@ function TransfersPage() {
                   if (String(value || '').trim()) {
                     setProductId('');
                     setVariantId('');
+                    setPackName('');
                   }
                 }}
                 products={filteredProducts}
@@ -998,6 +1009,7 @@ function TransfersPage() {
                 onSelect={(product) => {
                   setProductId(product.id);
                   setVariantId('');
+                  setPackName('');
                   setProductQuery('');
                   if (productTrackType(product) === 'quantity') focusQtyInput();
                   else focusProductSearch();
@@ -1024,19 +1036,30 @@ function TransfersPage() {
               <div className="field-label">{t('To Branch')}</div>
               <BranchSelect value={toId} onChange={setToId} overrideBranches={destinationBranchOptions} enforceRole={false} groupByType showTypeLabel />
             </label>
+            {selectedTrackType !== 'serialized' && (selectedProduct?.packs || []).some((pack) => Number(pack.quantity) > 1) && (
+              <label>
+                <div className="field-label">{t('Count as')}</div>
+                <select className="select" value={packName} onChange={(e) => setPackName(e.target.value)}>
+                  <option value="">{t('Individual pieces')}</option>
+                  {(selectedProduct.packs || []).filter((pack) => Number(pack.quantity) > 1).map((pack) => (
+                    <option key={pack.name} value={pack.name}>{pack.name} ({pack.quantity} {t('pieces')})</option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label>
-              <div className="field-label">{t('Quantity')}</div>
+              <div className="field-label">{selectedPack ? `${t('How many')} ${selectedPack.name}` : t('Quantity')}</div>
               <input
                 ref={qtyInputRef}
                 className="input"
                 type="number"
                 min={quantityDisabled ? '0' : '1'}
-                max={quantityIsCapped ? String(remainingAvailable) : undefined}
+                max={quantityIsCapped ? String(maxEntry) : undefined}
                 value={qty}
                 onChange={(e) => {
                   const next = Number(e.target.value);
                   if (quantityIsCapped) {
-                    setQty(clampAvailableQuantity(next, remainingAvailable));
+                    setQty(clampAvailableQuantity(next, maxEntry));
                     return;
                   }
                   setQty(Number.isFinite(next) ? Math.max(0, next) : 0);
@@ -1047,11 +1070,19 @@ function TransfersPage() {
                   addCurrentItem();
                 }}
                 disabled={quantityDisabled}
+                placeholder={selectedPack ? selectedPack.name : t('Pieces')}
               />
+              {selectedPack && Number(qty) > 0 ? (
+                <div style={{ marginTop: 4, color: '#0f172a', fontSize: 12, fontWeight: 700 }}>
+                  {Number(qty)} {selectedPack.name} = {pieceQuantity} {t('pieces')}
+                </div>
+              ) : null}
               {quantityIsCapped ? (
-                <div style={{ marginTop: 4, color: remainingAvailable > 0 ? '#64748b' : '#b91c1c', fontSize: 12 }}>
-                  {remainingAvailable > 0
-                    ? t('Available: {count}', { count: remainingAvailable })
+                <div style={{ marginTop: 4, color: maxEntry > 0 ? '#64748b' : '#b91c1c', fontSize: 12 }}>
+                  {maxEntry > 0
+                    ? (selectedPack
+                      ? `${t('Available')}: ${remainingAvailable} ${t('pieces')} (${maxEntry} ${selectedPack.name})`
+                      : t('Available: {count}', { count: remainingAvailable }))
                     : (selectedProduct ? t('No stock available at this branch') : t('Select a product to enter quantity'))}
                 </div>
               ) : null}
@@ -1136,7 +1167,7 @@ function TransfersPage() {
                         <div>{meta.productName || item.productId}</div>
                         {meta.secondaryLabel ? <div style={{ marginTop: 4, color: '#64748b', fontSize: 12 }}>{meta.secondaryLabel}</div> : null}
                       </td>
-                      <td>{item.qty}</td>
+                      <td>{item.entryLabel ? `${item.entryLabel} (${item.qty} ${t('pieces')})` : item.qty}</td>
                       <td>{Array.isArray(item.unitIds) && item.unitIds.length > 0 ? item.unitIds.length : '—'}</td>
                       <td><button className="btn" onClick={() => removeItem(item.lineId)}>{t('Remove')}</button></td>
                     </tr>

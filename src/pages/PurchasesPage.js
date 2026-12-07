@@ -662,8 +662,21 @@ function PurchasesPage() {
               </label>
             )}
             <label>
-              <div className="field-label">{t('Quantity')}</div>
+              <div className="field-label">{(() => {
+                const selectedPack = (selectedProduct?.packs || []).find((pk) => pk.name === packName);
+                return selectedPack ? `${t('How many')} ${selectedPack.name}` : t('Quantity');
+              })()}</div>
               <input className="input" type="number" min="1" value={qty} onChange={e => setQty(Number(e.target.value))} disabled={selectedTrackType === 'serialized'} />
+              {(() => {
+                const selectedPack = (selectedProduct?.packs || []).find((pk) => pk.name === packName);
+                const factor = Number(selectedPack?.quantity || 0);
+                if (!selectedPack || !(factor > 1) || !(Number(qty) > 0) || selectedTrackType === 'serialized') return null;
+                return (
+                  <div style={{ marginTop: 6, color: '#0f172a', fontSize: 13, fontWeight: 700 }}>
+                    {Number(qty)} {selectedPack.name} = {Number(qty) * factor} {t('pieces')}. {t('Each')} {selectedPack.name} {t('already contains')} {factor} {t('pieces')}.
+                  </div>
+                );
+              })()}
             </label>
             {selectedTrackType === 'serialized' && (
               <label style={{ gridColumn: '1 / -1' }}>

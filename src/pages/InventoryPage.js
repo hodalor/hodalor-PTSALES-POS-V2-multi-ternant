@@ -17,6 +17,7 @@ import FilterSearchSelect from '../components/FilterSearchSelect';
 import { useAppLanguage } from '../utils/localization';
 import { getBranchStock, getTotalStock } from '../utils/branchStock';
 import { getProductBrand, getProductSearchText } from '../utils/productSearch';
+import { describePackStock } from '../utils/packs';
 
 function branchTypeBadgeStyle(branchType = 'retail') {
   const kind = String(branchType || 'retail').toLowerCase();
@@ -622,6 +623,9 @@ function InventoryPage() {
                         <button className="btn" onClick={() => setOpenVariantsFor(o => o === p.id ? null : p.id)}>Variants</button>
                       ) : (
                         <div style={{ display: 'grid', gap: 4 }}>
+                          {describePackStock(cur, p.packs) ? (
+                            <div style={{ color: '#334155', fontSize: 12, fontWeight: 700 }}>{describePackStock(cur, p.packs)}</div>
+                          ) : null}
                           <input
                             className="input"
                             type="number"
