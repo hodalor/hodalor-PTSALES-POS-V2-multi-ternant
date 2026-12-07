@@ -29,7 +29,10 @@ const VariantSchema = new mongoose.Schema({
 
 const PackSchema = new mongoose.Schema({
   name: { type: String, required: true },
-  quantity: { type: Number, required: true }
+  quantity: { type: Number, required: true },
+  containsName: { type: String, default: '' },
+  containsCount: { type: Number, default: 0 },
+  price: { type: Number, default: 0 }
 }, { _id: false });
 
 const AttrSchema = new mongoose.Schema({
