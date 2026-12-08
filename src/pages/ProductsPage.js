@@ -20,6 +20,7 @@ import { getAllowedPriceTiers, getDisplayPrice, getDisplayPriceRange, getPreferr
 import { setAllSettings } from '../store/settingsSlice';
 import { refreshAffectedProducts } from '../utils/inventoryRefresh';
 import { describePackStock, resolvePackRows } from '../utils/packs';
+import { getBranchStock } from '../utils/branchStock';
 import { useAppLanguage } from '../utils/localization';
 import { calculateTaxAmountFromPercent, calculateTaxPercentFromAmount, normalizeTaxConfig } from '../utils/productTax';
 import { getProductBrand, getProductSearchText } from '../utils/productSearch';
@@ -1342,7 +1343,7 @@ function ProductsPage() {
     }
     const out = [];
     for (const p of products) {
-      const cur = Number(p.stockByBranch?.[currentBranchId] || 0);
+      const cur = getBranchStock(p, currentBranchId, currentInventoryType);
       const avgDaily = (unitsByProduct.get(String(p.id)) || 0) / 14;
       const target = Math.ceil(avgDaily * Math.max(0, Number(leadDays) || 0) + (Number(p.lowStock) || 0));
       const suggest = Math.max(0, target - cur);
@@ -1353,7 +1354,7 @@ function ProductsPage() {
       }
     }
     return out.sort((a, b) => b.suggest - a.suggest).slice(0, 50);
-  }, [products, sales, currentBranchId, leadDays]);
+  }, [products, sales, currentBranchId, currentInventoryType, leadDays, serializedCountVersion]);
 
   const expirySoon = useMemo(() => {
     const now = Date.now();

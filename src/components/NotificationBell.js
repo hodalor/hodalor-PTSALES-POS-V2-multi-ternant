@@ -3,6 +3,8 @@ import { useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from './ToastProvider';
 import { useAppLanguage } from '../utils/localization';
+import { getBranchStock, getTotalStock } from '../utils/branchStock';
+import { useSerializedStockVersion } from '../api/productUnits';
 
 function NotificationBell() {
   const { t } = useAppLanguage();
@@ -10,26 +12,27 @@ function NotificationBell() {
   const currentBranchId = useSelector(s => s.settings.currentBranchId);
   const branches = useSelector(s => s.branches.branches);
   const toast = useToast();
+  const serializedStockVersion = useSerializedStockVersion();
   const [open, setOpen] = useState(false);
   const containerRef = useRef(null);
   const branchName = branches.find(b => b.id === currentBranchId)?.name || currentBranchId;
   const retailLowStock = useMemo(() => {
-    return products.filter(p => (p.lowStock ?? 0) > 0 && ((p.stockByBranch?.[currentBranchId] || 0) <= (p.lowStock ?? 0)));
-  }, [products, currentBranchId]);
+    return products.filter(p => (p.lowStock ?? 0) > 0 && (getBranchStock(p, currentBranchId, 'retail') <= (p.lowStock ?? 0)));
+  }, [products, currentBranchId, serializedStockVersion]);
   const wholesaleLowStock = useMemo(() => {
     return products.filter(p => {
       const threshold = Number(p.wholesaleLowStock != null ? p.wholesaleLowStock : (p.lowStock || 0));
-      const stock = Object.values(p.wholesaleStockByBranch || {}).reduce((sum, qty) => sum + (Number(qty) || 0), 0);
+      const stock = getTotalStock(p, 'wholesale');
       return threshold > 0 && stock <= threshold;
     });
-  }, [products]);
+  }, [products, serializedStockVersion]);
   const warehouseLowStock = useMemo(() => {
     return products.filter(p => {
       const threshold = Number(p.warehouseLowStock != null ? p.warehouseLowStock : (p.lowStock || 0));
-      const stock = Object.values(p.warehouseStockByBranch || {}).reduce((sum, qty) => sum + (Number(qty) || 0), 0);
+      const stock = getTotalStock(p, 'warehouse');
       return threshold > 0 && stock <= threshold;
     });
-  }, [products]);
+  }, [products, serializedStockVersion]);
   const count = retailLowStock.length + wholesaleLowStock.length + warehouseLowStock.length;
   const navigate = useNavigate();
   useEffect(() => {
@@ -104,7 +107,7 @@ function NotificationBell() {
               <div style={{ padding: 12, color: '#64748b' }}>{t('No notifications')}</div>
             )}
             {retailLowStock.map(p => {
-              const s = p.stockByBranch?.[currentBranchId] || 0;
+              const s = getBranchStock(p, currentBranchId, 'retail');
               return (
                 <div key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: 10, borderBottom: '1px solid #f1f5f9' }}>
                   {p.image ? <img src={p.image} alt={p.name} style={{ width: 32, height: 32, objectFit: 'cover', borderRadius: 6 }} /> : (
@@ -119,7 +122,7 @@ function NotificationBell() {
               );
             })}
             {wholesaleLowStock.map(p => {
-              const s = Object.values(p.wholesaleStockByBranch || {}).reduce((sum, qty) => sum + (Number(qty) || 0), 0);
+              const s = getTotalStock(p, 'wholesale');
               const threshold = Number(p.wholesaleLowStock != null ? p.wholesaleLowStock : (p.lowStock || 0));
               return (
                 <div key={`wh-${p.id}`} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: 10, borderBottom: '1px solid #f1f5f9' }}>
@@ -133,7 +136,7 @@ function NotificationBell() {
               );
             })}
             {warehouseLowStock.map(p => {
-              const s = Object.values(p.warehouseStockByBranch || {}).reduce((sum, qty) => sum + (Number(qty) || 0), 0);
+              const s = getTotalStock(p, 'warehouse');
               const threshold = Number(p.warehouseLowStock != null ? p.warehouseLowStock : (p.lowStock || 0));
               return (
                 <div key={`wa-${p.id}`} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: 10, borderBottom: '1px solid #f1f5f9' }}>

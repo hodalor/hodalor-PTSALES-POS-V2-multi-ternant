@@ -55,10 +55,10 @@ function SerializedInventoryPage() {
   const summary = useMemo(() => ({
     totalUnits: total,
     visibleRows: rows.length,
-    inStock: rows.filter(row => String(row.status || '') === 'in_stock').length,
+    inStock: status === 'in_stock' ? total : rows.filter(row => String(row.status || '') === 'in_stock').length,
     sold: rows.filter(row => String(row.status || '') === 'sold').length,
     uniqueProducts: new Set(rows.map(row => String(row.productId || '')).filter(Boolean)).size
-  }), [rows, total]);
+  }), [rows, status, total]);
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQuery(query), 250);
@@ -67,19 +67,6 @@ function SerializedInventoryPage() {
 
   useEffect(() => {
     let alive = true;
-    const cached = productUnitsApi.getCachedProductUnits({
-      productId,
-      branchId,
-      status,
-      inventoryType,
-      query: debouncedQuery,
-      page,
-      pageSize
-    });
-    if (alive && Array.isArray(cached?.rows) && cached.rows.length > 0) {
-      setRows(cached.rows);
-      setTotal(Number(cached.total || 0));
-    }
     async function run() {
       setLoading(true);
       try {

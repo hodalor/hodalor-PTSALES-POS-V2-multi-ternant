@@ -156,6 +156,7 @@ function InventoryPage() {
   const selected = useMemo(() => rows.find(p => p.id === modalId) || null, [rows, modalId]);
 
   const getStockForProductByType = useCallback((product, targetBranchId = branchId, inventoryType = viewInventoryType) => {
+    void serializedCountVersion;
     if (!targetBranchId || String(targetBranchId) === 'all') return getTotalStock(product, inventoryType);
     const numeric = getBranchStock(product, targetBranchId, inventoryType);
     if (String(product?.trackType || 'quantity') !== 'serialized') return numeric;
@@ -240,6 +241,7 @@ function InventoryPage() {
   }, [rows, branchId, getExpectedUnitRevenueByType, getStockForProduct, getStockForProductByType, isCombinedInventoryView, viewInventoryType]);
 
   const getEntityStockByType = useCallback((entity, targetBranchId = branchId, inventoryType = viewInventoryType) => {
+    void serializedCountVersion;
     if (!targetBranchId || String(targetBranchId) === 'all') return getTotalStock(entity, inventoryType);
     const numeric = getBranchStock(entity, targetBranchId, inventoryType);
     const parentProductId = entity?.productId || entity?.id || entity?._id || '';
@@ -788,7 +790,7 @@ function InventoryPage() {
                             className="input"
                             type="number"
                             min="0"
-                            value={v.wholesaleStockByBranch?.[branchId] || 0}
+                            value={String(selected.trackType || 'quantity') === 'serialized' ? serializedDisplayCount(selected.id || selected._id || '', v.id || '', branchId, 'wholesale', Number(v.wholesaleStockByBranch?.[branchId] || 0)) : (v.wholesaleStockByBranch?.[branchId] || 0)}
                             onChange={e => setStockWithAudit(selected, v.id, branchId, Number(e.target.value))}
                             style={{ width: 100 }}
                             disabled

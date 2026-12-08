@@ -7,6 +7,7 @@ import { listApprovals } from '../api/approvals';
 import { listOperations } from '../api/wholesale';
 import { useChatNotifications } from './ChatNotificationsProvider';
 import { useAppLanguage } from '../utils/localization';
+import { getTotalStock } from '../utils/branchStock';
 
 function Sidebar({ collapsed, onNavigate }) {
   const location = useLocation();
@@ -68,12 +69,12 @@ function Sidebar({ collapsed, onNavigate }) {
   const [easyBuyPendingApprovals, setEasyBuyPendingApprovals] = useState(0);
   const [warehousePendingApprovals, setWarehousePendingApprovals] = useState(0);
   const wholesaleLowStock = products.filter(product => {
-    const stock = Object.values(product?.wholesaleStockByBranch || {}).reduce((sum, qty) => sum + (Number(qty) || 0), 0);
+    const stock = getTotalStock(product, 'wholesale');
     const threshold = Number(product?.wholesaleLowStock != null ? product.wholesaleLowStock : (product?.lowStock || 0));
     return stock <= threshold;
   }).length;
   const warehouseLowStock = products.filter(product => {
-    const stock = Object.values(product?.warehouseStockByBranch || {}).reduce((sum, qty) => sum + (Number(qty) || 0), 0);
+    const stock = getTotalStock(product, 'warehouse');
     const threshold = Number(product?.warehouseLowStock != null ? product.warehouseLowStock : (product?.lowStock || 0));
     return stock <= threshold;
   }).length;

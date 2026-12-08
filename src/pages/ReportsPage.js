@@ -12,6 +12,7 @@ import { listOperations } from '../api/wholesale';
 import { isFeatureEnabled } from '../utils/featureFlags';
 import { useAppLanguage } from '../utils/localization';
 import { getSaleRangeTotals, saleHasActivityInRange } from '../utils/saleAccounting';
+import { getBranchStock, getTotalStock } from '../utils/branchStock';
 
 Chart.register(BarElement, ArcElement, CategoryScale, LinearScale, Tooltip, Legend);
 
@@ -399,8 +400,8 @@ function ReportsPage() {
       product: product.name,
       sku: product.sku || '',
       warehouseUnits: branchId
-        ? Number((product.warehouseStockByBranch || {})[branchId] || 0)
-        : Object.values(product.warehouseStockByBranch || {}).reduce((s, qty) => s + (Number(qty) || 0), 0),
+        ? getBranchStock(product, branchId, 'warehouse')
+        : getTotalStock(product, 'warehouse'),
       lowStock: Number(product.lowStock || 0)
     }));
     const headers = [
@@ -424,8 +425,8 @@ function ReportsPage() {
       product: product.name,
       sku: product.sku || '',
       retailUnits: branchId
-        ? Number((product.stockByBranch || {})[branchId] || 0)
-        : Object.values(product.stockByBranch || {}).reduce((s, qty) => s + (Number(qty) || 0), 0),
+        ? getBranchStock(product, branchId, 'retail')
+        : getTotalStock(product, 'retail'),
       lowStock: Number(product.lowStock || 0)
     }));
     const headers = [
@@ -449,8 +450,8 @@ function ReportsPage() {
       product: product.name,
       sku: product.sku || '',
       distributionUnits: branchId
-        ? Number((product.wholesaleStockByBranch || {})[branchId] || 0)
-        : Object.values(product.wholesaleStockByBranch || {}).reduce((s, qty) => s + (Number(qty) || 0), 0),
+        ? getBranchStock(product, branchId, 'wholesale')
+        : getTotalStock(product, 'wholesale'),
       lowStock: Number(product.wholesaleLowStock != null ? product.wholesaleLowStock : (product.lowStock || 0))
     }));
     const headers = [

@@ -6,9 +6,11 @@ import { useAppLanguage } from '../utils/localization';
 import { filterBranchesByType } from '../utils/branchTypes';
 import { getProductSearchText } from '../utils/productSearch';
 import { buildGoodsInventoryRows } from '../utils/goodsInventoryRows';
+import { useSerializedStockVersion } from '../api/productUnits';
 
 function WholesaleGoodsPage() {
   const { t } = useAppLanguage();
+  const serializedStockVersion = useSerializedStockVersion();
   const products = useSelector(s => s.products.products || []);
   const branches = useSelector(s => s.branches.branches || []);
   const settings = useSelector(s => s.settings);
@@ -38,7 +40,7 @@ function WholesaleGoodsPage() {
     return buildGoodsInventoryRows(products, activeBranchId, 'wholesale')
       .filter(product => !q || getProductSearchText(product).includes(q))
       .sort((a, b) => b.stock - a.stock || String(a.name || '').localeCompare(String(b.name || '')));
-  }, [activeBranchId, products, query]);
+  }, [activeBranchId, products, query, serializedStockVersion]);
   const getStockStatus = (product) => {
     const stock = Number(product?.stock || 0);
     const lowStock = Number(product?.lowStock || 0);

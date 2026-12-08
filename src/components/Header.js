@@ -14,6 +14,7 @@ import { resetTenantAppState } from '../store';
 import { useLanguage } from './LanguageProvider';
 import Modal from './Modal';
 import { claimRenewalVerify, finishRenewalVerify, releaseRenewalVerify } from '../utils/renewalVerifyLock';
+import { filterBranchesByType, normalizeBranchType } from '../utils/branchTypes';
 
 function formatPaymentCurrency(amount, info = {}) {
   if (amount == null) return '';
@@ -55,6 +56,24 @@ function Header({ onToggleSidebar, sidebarCollapsed = false }) {
   const profileRef = useRef(null);
   const roleLower = String(auth.role || '').toLowerCase();
   const canChangeBranch = ['admin', 'manager', 'branch manager', 'superadmin'].includes(roleLower);
+  const pageInventoryType = location.pathname === '/pos'
+    ? 'retail'
+    : (location.pathname.startsWith('/wholesale-')
+      ? 'wholesale'
+      : (location.pathname.startsWith('/warehouse-') ? 'warehouse' : ''));
+  const pageBranches = useMemo(
+    () => (pageInventoryType ? filterBranchesByType(branches, pageInventoryType) : branches),
+    [branches, pageInventoryType]
+  );
+  const currentBranch = branches.find((branch) => String(branch.id) === String(currentBranchId));
+  const pageBranchId = pageInventoryType
+    ? (normalizeBranchType(currentBranch?.branchType) === pageInventoryType
+      ? currentBranchId
+      : (pageBranches[0]?.id || ''))
+    : currentBranchId;
+  const pageBranchName = pageBranches.find((branch) => String(branch.id) === String(pageBranchId))?.name
+    || currentBranch?.name
+    || '';
   const canResetOwnPassword = ['admin', 'superadmin'].includes(roleLower) || (Array.isArray(auth.grants) && auth.grants.includes('reset_own_password'));
   const expiryTs = settings?.subscriptionExpiresAt ? new Date(settings.subscriptionExpiresAt).getTime() : 0;
   const isPermanent = !!settings?.subscriptionPermanent;
@@ -373,10 +392,15 @@ function Header({ onToggleSidebar, sidebarCollapsed = false }) {
           </svg>
         </button>
         {canChangeBranch ? (
-          <BranchSelect value={currentBranchId} onChange={id => dispatch(setCurrentBranch(id))} className="select topbar-branch-select" />
+          <BranchSelect
+            value={pageInventoryType && pageBranches.length ? pageBranchId : currentBranchId}
+            overrideBranches={pageInventoryType && pageBranches.length ? pageBranches : null}
+            onChange={id => { if (id) dispatch(setCurrentBranch(id)); }}
+            className="select topbar-branch-select"
+          />
         ) : (
-          <div className="topbar-branch-badge" title={visibleBranchName}>
-            {visibleBranchName}
+          <div className="topbar-branch-badge" title={pageBranchName || visibleBranchName}>
+            {pageBranchName || visibleBranchName}
           </div>
         )}
         {subscriptionLabel ? (

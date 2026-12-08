@@ -14,6 +14,7 @@ import { syncQueuedItem } from '../offline/syncHandlers';
 import { ensureOnlineJwt } from '../offline/reAuth';
 import { refreshAllData } from '../offline/refreshAll';
 import { useAppLanguage } from '../utils/localization';
+import { loadSerializedUnitCounts, subscribeSerializedUnitCounts } from '../api/productUnits';
 
 function Layout({ bootstrapLoading = false }) {
   const dispatch = useDispatch();
@@ -30,6 +31,12 @@ function Layout({ bootstrapLoading = false }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try { return localStorage.getItem('ptSales:sidebarCollapsed') === '1'; } catch { return false; }
   });
+  const [, setSerializedStockTick] = useState(0);
+  useEffect(() => {
+    if (!auth?.token && !auth?.user) return undefined;
+    loadSerializedUnitCounts();
+    return subscribeSerializedUnitCounts(() => setSerializedStockTick((tick) => tick + 1));
+  }, [auth?.token, auth?.user]);
   useEffect(() => {
     function sync() {
       const isMobile = window.matchMedia && window.matchMedia('(max-width: 992px)').matches;

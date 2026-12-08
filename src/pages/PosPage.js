@@ -262,7 +262,6 @@ function PosPage({ mode = 'retail' }) {
     return fallback?.id || '';
   }, [assignedBranchIds, auth.user?.branchId, branchId, branches, inventoryType, isFixedBranchUser, scopedBranches]);
   const activeBranch = useMemo(() => scopedBranches.find(branch => String(branch.id) === String(activeBranchId)) || null, [activeBranchId, scopedBranches]);
-  const branchNameById = useMemo(() => new Map((branches || []).map(branch => [String(branch.id), branch.name])), [branches]);
   const stockBranchId = useMemo(() => String(activeBranchId || '').trim(), [activeBranchId]);
   const branchLabel = useMemo(() => activeBranch?.name || '', [activeBranch?.name]);
   const missingInventoryBranch = isNonRetail && !stockBranchId;
@@ -309,7 +308,6 @@ function PosPage({ mode = 'retail' }) {
   const [serializedCameraOpen, setSerializedCameraOpen] = useState(false);
   const [reservingSerializedKeys, setReservingSerializedKeys] = useState([]);
   const [liveSerializedUnits, setLiveSerializedUnits] = useState([]);
-  const [liveSerializedLoading, setLiveSerializedLoading] = useState(false);
   const [deletingHeldId, setDeletingHeldId] = useState('');
   const serializedScanInputRef = useRef(null);
   const serializedLoadSeqRef = useRef(0);
@@ -450,7 +448,6 @@ function PosPage({ mode = 'retail' }) {
   }, [activeBranchId, branchId, dispatch, isFixedBranchUser]);
   useEffect(() => {
     setLiveSerializedUnits([]);
-    setLiveSerializedLoading(false);
     setSerializedUnits([]);
     setSerializedUnitsQuery('');
     setSerializedUnitsPage(1);
@@ -600,30 +597,15 @@ function PosPage({ mode = 'retail' }) {
       if (brandFilter !== 'all' && String(p.brand || '').trim() !== String(brandFilter)) return false;
       if (trackTypeFilter !== 'all' && getEffectiveTrackType(p) !== String(trackTypeFilter)) return false;
       if (!q) return true;
-      return `${getProductSearchText(p)} ${productSpec(p)}`.toLowerCase().includes(q);
+      const text = `${getProductSearchText(p)} ${productSpec(p)}`.toLowerCase();
+      if (text.includes(q)) return true;
+      if (q.length < 4) return false;
+      return liveSerializedUnits.some((unit) =>
+        String(unit.productId || '') === String(p.productId || p.id || '')
+        && String(unit.variantId || '') === String(p.variantId || '')
+      );
     });
-  }, [brandFilter, categoryFilter, missingInventoryBranch, query, sellables, trackTypeFilter]);
-  const liveSerializedMatches = useMemo(() => {
-    const normalized = String(query || '').trim().toLowerCase();
-    return liveSerializedUnits
-      .map((unit) => {
-        const product = sellables.find((p) =>
-          String(p.productId || p.id) === String(unit.productId)
-          && String(p.variantId || '') === String(unit.variantId || '')
-        );
-        if (!product) return null;
-        const exactScore = (String(unit.imei || '').toLowerCase() === normalized || String(unit.serialNumber || '').toLowerCase() === normalized) ? 0 : 1;
-        const suffixScore = (normalized.length >= 4 && (String(unit.imei || '').toLowerCase().endsWith(normalized) || String(unit.serialNumber || '').toLowerCase().endsWith(normalized))) ? 0 : 1;
-        const matchLabel = exactScore === 0 ? 'Exact Match' : suffixScore === 0 ? 'Last Digits Match' : 'Related Match';
-        return { unit, product, exactScore, suffixScore, matchLabel };
-      })
-      .filter(Boolean)
-      .sort((a, b) => {
-        if (a.exactScore !== b.exactScore) return a.exactScore - b.exactScore;
-        if (a.suffixScore !== b.suffixScore) return a.suffixScore - b.suffixScore;
-        return String(a.unit.imei || a.unit.serialNumber || '').localeCompare(String(b.unit.imei || b.unit.serialNumber || ''));
-      });
-  }, [liveSerializedUnits, query, sellables]);
+  }, [brandFilter, categoryFilter, liveSerializedUnits, missingInventoryBranch, query, sellables, trackTypeFilter]);
   const selectedCustomer = useMemo(() => {
     if (!selectedCustomerId) return null;
     return customers.find(c => String(c.id) === String(selectedCustomerId)) || null;
@@ -1215,7 +1197,6 @@ function PosPage({ mode = 'retail' }) {
     const normalized = String(query || '').trim();
     if (normalized.length < 4 || !activeBranchId) {
       setLiveSerializedUnits([]);
-      setLiveSerializedLoading(false);
       return;
     }
     const requestId = ++liveSerializedSearchSeqRef.current;
@@ -1229,7 +1210,6 @@ function PosPage({ mode = 'retail' }) {
       pageSize: 12
     });
     setLiveSerializedUnits(Array.isArray(cached?.rows) ? cached.rows : []);
-    setLiveSerializedLoading(true);
     const likelyExactCode = normalized.length >= 8 && !/\s/.test(normalized);
     const timer = setTimeout(async () => {
       const mergeUniqueUnits = (rows = []) => {
@@ -1253,7 +1233,6 @@ function PosPage({ mode = 'retail' }) {
               && (String(exact.status || '') !== 'reserved' || String(exact.reservationToken || '') === String(reservationToken || ''));
             if (validExact) {
               setLiveSerializedUnits((prev) => mergeUniqueUnits([exact, ...(Array.isArray(prev) ? prev : [])]).slice(0, 12));
-              setLiveSerializedLoading(false);
               return;
             }
           } catch {}
@@ -1274,24 +1253,10 @@ function PosPage({ mode = 'retail' }) {
       } catch {
         if (requestId !== liveSerializedSearchSeqRef.current) return;
         setLiveSerializedUnits([]);
-      } finally {
-        if (requestId === liveSerializedSearchSeqRef.current) setLiveSerializedLoading(false);
       }
     }, likelyExactCode ? 40 : 90);
     return () => clearTimeout(timer);
   }, [query, activeBranchId, inventoryType, reservationToken]);
-
-  useEffect(() => {
-    if (!activeBranchId) return;
-    productUnitsApi.listProductUnits({
-      branchId: activeBranchId,
-      inventoryType,
-      status: 'available',
-      all: true,
-      page: 1,
-      pageSize: 5000
-    }).catch(() => {});
-  }, [activeBranchId, inventoryType]);
 
   const subtotal = cart.items.reduce((sum, i) => sum + (i.price || 0) * (i.quantity || 1), 0);
   const groupedCartItems = useMemo(() => groupCartItemsForDisplay(cart.items), [cart.items]);
@@ -1367,21 +1332,6 @@ function PosPage({ mode = 'retail' }) {
     const requestId = ++serializedLoadSeqRef.current;
     const productKey = `${product.productId || product.id || ''}:${product.variantId || ''}`;
     serializedPickerKeyRef.current = productKey;
-    const cached = productUnitsApi.getCachedProductUnits({
-      productId: product.productId || product.id,
-      variantId: product.variantId || '',
-      branchId: activeBranchId,
-      inventoryType,
-      status: 'available',
-      reservationToken,
-      query: search,
-      page: pageValue,
-      pageSize: pageSizeValue
-    });
-    if (requestId === serializedLoadSeqRef.current) {
-      setSerializedUnits(Array.isArray(cached?.rows) ? cached.rows : []);
-      setSerializedUnitsTotal(Number(cached?.total || 0));
-    }
     setSerializedLoading(true);
     try {
       const result = await productUnitsApi.listProductUnits({
@@ -1543,10 +1493,10 @@ function PosPage({ mode = 'retail' }) {
       setSerializedUnitsQuery('');
       setSerializedScanInput('');
       setSerializedUnitsPage(1);
-      setSerializedUnitsPageSize(25);
+      setSerializedUnitsPageSize(100);
       setSerializedUnits([]);
       setSerializedUnitsTotal(0);
-      loadSerializedUnits(p, '', 1, 25);
+      loadSerializedUnits(p, '', 1, 100);
       return;
     }
     const namedPack = String(packName || '').trim();
@@ -2360,26 +2310,6 @@ function PosPage({ mode = 'retail' }) {
     }
   }
 
-  function renderHighlightedCode(value, searchValue) {
-    const text = String(value || '');
-    const needle = String(searchValue || '').trim();
-    if (!text || !needle) return text || '—';
-    const lowerText = text.toLowerCase();
-    const lowerNeedle = needle.toLowerCase();
-    const start = lowerText.indexOf(lowerNeedle);
-    if (start === -1) return text;
-    const end = start + needle.length;
-    return (
-      <>
-        {text.slice(0, start)}
-        <span style={{ background: '#fef3c7', color: '#92400e', padding: '0 2px', borderRadius: 4, fontWeight: 700 }}>
-          {text.slice(start, end)}
-        </span>
-        {text.slice(end)}
-      </>
-    );
-  }
-
   return (
     <div className="pos-layout">
       <div className="pos-products-pane">
@@ -2563,76 +2493,6 @@ function PosPage({ mode = 'retail' }) {
             {isWarehouse
               ? t('Create a warehouse branch first before using Warehouse POS or recording warehouse stock.')
               : t('Create a distribution branch first before using Distribution POS or recording distribution stock.')}
-          </div>
-        )}
-        {!missingInventoryBranch && query.trim().length >= 4 && (
-          <div className="card" style={{ marginTop: 12 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-              <strong>{t('Serialized Matches')}</strong>
-              {liveSerializedLoading ? <InlineSpinner label={t('Searching IMEI / serial...')} /> : null}
-            </div>
-            {liveSerializedMatches.length > 0 ? (
-              <div style={{ display: 'grid', gap: 8 }}>
-                {liveSerializedMatches.map(({ unit, product, matchLabel }) => (
-                  <div key={String(unit._id || `${unit.imei || ''}-${unit.serialNumber || ''}`)} className="card" style={{ padding: 10, border: '1px solid #e2e8f0', boxShadow: 'none', background: '#fcfdff' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'start', flexWrap: 'wrap' }}>
-                      <div style={{ minWidth: 0, display: 'flex', gap: 12, alignItems: 'start', flexWrap: 'wrap' }}>
-                        {product.image ? (
-                          <img
-                            src={product.image}
-                            alt={product.name}
-                            style={{ width: 88, height: 88, objectFit: 'cover', borderRadius: 10, border: '1px solid #e2e8f0', background: '#fff', flexShrink: 0 }}
-                          />
-                        ) : null}
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 2 }}>
-                            <div style={{ fontWeight: 800 }}>{product.name}</div>
-                            {product.brand ? <span style={{ color: '#64748b', fontSize: 12 }}>{product.brand}</span> : null}
-                            <span style={{ display: 'inline-flex', padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: '#dbeafe', color: '#1d4ed8' }}>{matchLabel}</span>
-                            <span style={{ display: 'inline-flex', padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: '#ecfccb', color: '#3f6212' }}>
-                              {branchNameById.get(String(unit.branchId || '')) || activeBranch?.name || 'Branch'}
-                            </span>
-                            <span style={{ display: 'inline-flex', padding: '2px 8px', borderRadius: 999, fontSize: 11, fontWeight: 700, background: String(unit.inventoryType || 'retail') === 'wholesale' ? '#ede9fe' : String(unit.inventoryType || 'retail') === 'warehouse' ? '#e0f2fe' : '#fee2e2', color: String(unit.inventoryType || 'retail') === 'wholesale' ? '#5b21b6' : String(unit.inventoryType || 'retail') === 'warehouse' ? '#0c4a6e' : '#991b1b' }}>
-                              {String(unit.inventoryType || 'retail')}
-                            </span>
-                          </div>
-                          {productSpec(product) ? <div style={{ color: '#64748b', fontSize: 12 }}>{productSpec(product)}</div> : null}
-                          <div style={{ color: '#64748b', fontSize: 12 }}>{t('SKU')}: {product.sku}</div>
-                          {Array.isArray(product.attributes) && product.attributes.length > 0 ? (
-                            <div style={{ color: '#64748b', fontSize: 12 }}>
-                              {product.attributes
-                                .filter(attr => String(attr?.key || '').trim() && String(attr?.value || '').trim())
-                                .slice(0, 3)
-                                .map(attr => `${attr.key}: ${attr.value}`)
-                                .join(' • ')}
-                            </div>
-                          ) : null}
-                          <div style={{ color: '#64748b', fontSize: 12 }}>{t('IMEI')}: {renderHighlightedCode(unit.imei || '—', query)}</div>
-                          <div style={{ color: '#64748b', fontSize: 12 }}>{t('Serial')}: {renderHighlightedCode(unit.serialNumber || '—', query)}</div>
-                        </div>
-                      </div>
-                      <div style={{ display: 'grid', gap: 6, justifyItems: 'end' }}>
-                        <div style={{ fontWeight: 800, fontSize: 18 }}>{formatCurrency(product.price, settings)}</div>
-                        {isSerializedAlreadyInCart(unit) ? (
-                          <span style={{ color: '#b45309', fontSize: 12, fontWeight: 700 }}>{t('Already in cart')}</span>
-                        ) : null}
-                        <button
-                          className="btn btn-primary"
-                          onClick={() => addSerializedUnitToCart(product, unit)}
-                          disabled={isSerializedAlreadyInCart(unit) || isSerializedPending(unit)}
-                        >
-                          {isSerializedAlreadyInCart(unit) ? t('Selected') : isSerializedPending(unit) ? t('Adding...') : t('Add Unit')}
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            ) : !liveSerializedLoading ? (
-              <div style={{ color: '#64748b', fontSize: 13 }}>
-                {t('No serialized matches found in the current branch yet. Keep typing more digits if needed.')}
-              </div>
-            ) : null}
           </div>
         )}
         {view === 'grid' ? (

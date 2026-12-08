@@ -1,5 +1,17 @@
+import { resolveSerializedStockCount, sumSerializedStock } from '../api/productUnits';
+
 export function normalizeBranchId(value) {
   return String(value || '').trim();
+}
+
+function serializedIdentity(entity) {
+  const track = String(entity?.trackType || entity?.parentTrackType || '').trim().toLowerCase();
+  if (track !== 'serialized') return null;
+  const variantId = String(entity?.variantId || '').trim();
+  const productId = String(entity?.productId || '').trim()
+    || (variantId ? '' : String(entity?.id || entity?._id || '').trim());
+  if (!productId) return null;
+  return { productId, variantId };
 }
 
 export function getInventoryStockMap(entity, inventoryType = 'retail') {
@@ -18,11 +30,28 @@ export function getBranchStock(entity, branchId, inventoryType = 'retail') {
     return Number(source[normalizedBranchId] || 0);
   }
   const matchedKey = Object.keys(source).find((key) => normalizeBranchId(key) === normalizedBranchId);
-  return Number(matchedKey ? (source[matchedKey] || 0) : 0);
+  const numeric = Number(matchedKey ? (source[matchedKey] || 0) : 0);
+  const identity = serializedIdentity(entity);
+  if (!identity) return numeric;
+  return resolveSerializedStockCount({
+    productId: identity.productId,
+    variantId: identity.variantId,
+    branchId: normalizedBranchId,
+    inventoryType,
+    fallback: numeric
+  });
 }
 
 export function getTotalStock(entity, inventoryType = 'retail') {
-  return Object.values(getInventoryStockMap(entity, inventoryType)).reduce((sum, qty) => sum + (Number(qty) || 0), 0);
+  const numeric = Object.values(getInventoryStockMap(entity, inventoryType)).reduce((sum, qty) => sum + (Number(qty) || 0), 0);
+  const identity = serializedIdentity(entity);
+  if (!identity) return numeric;
+  const counted = sumSerializedStock({
+    productId: identity.productId,
+    variantId: identity.variantId,
+    inventoryType
+  });
+  return counted == null ? numeric : counted;
 }
 
 export function getProductStockAtBranch(product, {
@@ -34,7 +63,15 @@ export function getProductStockAtBranch(product, {
   const variant = String(variantId || '') && Array.isArray(product.variants)
     ? product.variants.find((row) => String(row?.id || '') === String(variantId))
     : null;
-  return Math.max(0, Number(getBranchStock(variant || product, branchId, inventoryType) || 0));
+  const entity = variant
+    ? {
+      ...variant,
+      productId: product.id || product._id || product.productId,
+      variantId: variant.id,
+      trackType: variant.trackType || product.trackType
+    }
+    : product;
+  return Math.max(0, Number(getBranchStock(entity, branchId, inventoryType) || 0));
 }
 
 export function getReservedLineQuantity(items = [], productId = '', variantId = '') {

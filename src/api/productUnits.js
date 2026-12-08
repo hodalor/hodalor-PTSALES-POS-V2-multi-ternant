@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { fetchJson } from './client';
 
 const CACHE_KEY = 'ptsales:serialized-units-cache:v1';
@@ -25,9 +26,28 @@ export function resolveSerializedStockCount({ productId = '', variantId = '', br
   return serverCount == null ? Number(fallback || 0) : serverCount;
 }
 
+export function sumSerializedStock({ productId = '', variantId = '', inventoryType = 'retail' } = {}) {
+  if (!serializedCountMap) return null;
+  const pid = String(productId || '');
+  const vid = String(variantId || '');
+  const type = String(inventoryType || 'retail');
+  let sum = 0;
+  serializedCountMap.forEach((count, key) => {
+    const [product, variant, , inv] = String(key || '').split('::');
+    if (product === pid && variant === vid && inv === type) sum += Number(count || 0);
+  });
+  return sum;
+}
+
 export function subscribeSerializedUnitCounts(listener) {
   serializedCountListeners.add(listener);
   return () => serializedCountListeners.delete(listener);
+}
+
+export function useSerializedStockVersion() {
+  const [version, setVersion] = useState(0);
+  useEffect(() => subscribeSerializedUnitCounts(() => setVersion((current) => current + 1)), []);
+  return version;
 }
 
 export function loadSerializedUnitCounts({ force = false } = {}) {
