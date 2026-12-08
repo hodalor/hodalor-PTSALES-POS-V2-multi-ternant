@@ -4,7 +4,7 @@ import { setStock } from '../store/productsSlice';
 import { addAudit } from '../store/auditSlice';
 import BranchSelect from '../components/BranchSelect';
 import * as stockApi from '../api/stock';
-import * as productUnitsApi from '../api/productUnits';
+import { loadSerializedUnitCounts, resolveSerializedStockCount, subscribeSerializedUnitCounts } from '../api/productUnits';
 import { formatCurrency } from '../utils/currency';
 import { useToast } from '../components/ToastProvider';
 import { enqueueHttp, isOfflineBackupEnabled } from '../offline/offlineBackup';
@@ -40,15 +40,14 @@ function normalizeInventoryType(value = 'retail') {
 
 const COMBINED_INVENTORY_TYPES = ['retail', 'wholesale', 'warehouse'];
 
-function getSerializedCachedUnitsCount(productId, variantId, branchId, inventoryType) {
-  const cached = productUnitsApi.getCachedProductUnitCount({
+function serializedDisplayCount(productId, variantId, branchId, inventoryType, fallback) {
+  return resolveSerializedStockCount({
     productId,
     variantId,
     branchId,
     inventoryType,
-    status: 'in_stock'
+    fallback
   });
-  return cached?.hasCache ? Number(cached.count || 0) : null;
 }
 
 function InventoryPage() {
@@ -71,6 +70,7 @@ function InventoryPage() {
   const [exportFormat, setExportFormat] = useState('pdf');
   const [exportIncludeVariants, setExportIncludeVariants] = useState(true);
   const [exportFieldKeys, setExportFieldKeys] = useState([]);
+  const [serializedCountVersion, setSerializedCountVersion] = useState(0);
   const dispatch = useDispatch();
   const toast = useToast();
   const { t } = useAppLanguage();
@@ -130,6 +130,11 @@ function InventoryPage() {
   }, [brandFilter, categoryFilter, products, search, trackTypeFilter]);
   useEffect(() => { setBranchId(currentBranchId); }, [currentBranchId]);
   useEffect(() => {
+    const unsubscribe = subscribeSerializedUnitCounts(() => setSerializedCountVersion((version) => version + 1));
+    loadSerializedUnitCounts();
+    return unsubscribe;
+  }, []);
+  useEffect(() => {
     if (isAllBranches) return;
     const selectedBranch = branches.find((item) => String(item.id) === String(branchId));
     if (!selectedBranch) return;
@@ -154,9 +159,8 @@ function InventoryPage() {
     if (!targetBranchId || String(targetBranchId) === 'all') return getTotalStock(product, inventoryType);
     const numeric = getBranchStock(product, targetBranchId, inventoryType);
     if (String(product?.trackType || 'quantity') !== 'serialized') return numeric;
-    const cached = getSerializedCachedUnitsCount(String(product?.id || product?._id || ''), '', String(targetBranchId || ''), inventoryType);
-    return cached == null ? numeric : cached;
-  }, [branchId, viewInventoryType]);
+    return serializedDisplayCount(product?.id || product?._id || '', '', targetBranchId, inventoryType, numeric);
+  }, [branchId, serializedCountVersion, viewInventoryType]);
 
   const getStockForProduct = useCallback((product, targetBranchId = branchId) => {
     if (isCombinedInventoryView) {
@@ -242,9 +246,8 @@ function InventoryPage() {
     const variantId = entity?.productId ? (entity?.id || entity?.variantId || '') : '';
     const trackType = String(entity?.trackType || entity?.parentTrackType || 'quantity');
     if (trackType !== 'serialized') return numeric;
-    const cached = getSerializedCachedUnitsCount(String(parentProductId || ''), String(variantId || ''), String(targetBranchId || ''), inventoryType);
-    return cached == null ? numeric : cached;
-  }, [branchId, viewInventoryType]);
+    return serializedDisplayCount(parentProductId, variantId, targetBranchId, inventoryType, numeric);
+  }, [branchId, serializedCountVersion, viewInventoryType]);
 
   const getEntityStock = useCallback((entity, targetBranchId = branchId) => {
     if (isCombinedInventoryView) {
@@ -723,7 +726,7 @@ function InventoryPage() {
                                 className="input"
                                 type="number"
                                 min="0"
-                                value={String(selected.trackType || 'quantity') === 'serialized' ? (getSerializedCachedUnitsCount(String(selected.id || selected._id || ''), '', String(b.id || ''), 'retail') ?? Number(selected.stockByBranch?.[b.id] || 0)) : (selected.stockByBranch?.[b.id] || 0)}
+                                value={String(selected.trackType || 'quantity') === 'serialized' ? serializedDisplayCount(selected.id || selected._id || '', '', b.id || '', 'retail', Number(selected.stockByBranch?.[b.id] || 0)) : (selected.stockByBranch?.[b.id] || 0)}
                                 onChange={e => setStockWithAudit(selected, null, b.id, Number(e.target.value))}
                                 style={{ width: '100%' }}
                                 disabled
@@ -735,7 +738,7 @@ function InventoryPage() {
                                 className="input"
                                 type="number"
                                 min="0"
-                                value={String(selected.trackType || 'quantity') === 'serialized' ? (getSerializedCachedUnitsCount(String(selected.id || selected._id || ''), '', String(b.id || ''), 'wholesale') ?? Number(selected.wholesaleStockByBranch?.[b.id] || 0)) : (selected.wholesaleStockByBranch?.[b.id] || 0)}
+                                value={String(selected.trackType || 'quantity') === 'serialized' ? serializedDisplayCount(selected.id || selected._id || '', '', b.id || '', 'wholesale', Number(selected.wholesaleStockByBranch?.[b.id] || 0)) : (selected.wholesaleStockByBranch?.[b.id] || 0)}
                                 onChange={e => setStockWithAudit(selected, null, b.id, Number(e.target.value))}
                                 style={{ width: '100%' }}
                                 disabled
@@ -747,7 +750,7 @@ function InventoryPage() {
                                 className="input"
                                 type="number"
                                 min="0"
-                                value={String(selected.trackType || 'quantity') === 'serialized' ? (getSerializedCachedUnitsCount(String(selected.id || selected._id || ''), '', String(b.id || ''), 'warehouse') ?? Number(selected.warehouseStockByBranch?.[b.id] || 0)) : (selected.warehouseStockByBranch?.[b.id] || 0)}
+                                value={String(selected.trackType || 'quantity') === 'serialized' ? serializedDisplayCount(selected.id || selected._id || '', '', b.id || '', 'warehouse', Number(selected.warehouseStockByBranch?.[b.id] || 0)) : (selected.warehouseStockByBranch?.[b.id] || 0)}
                                 onChange={e => setStockWithAudit(selected, null, b.id, Number(e.target.value))}
                                 style={{ width: '100%' }}
                                 disabled

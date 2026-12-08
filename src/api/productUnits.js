@@ -1,6 +1,62 @@
 import { fetchJson } from './client';
 
 const CACHE_KEY = 'ptsales:serialized-units-cache:v1';
+let serializedCountMap = null;
+let serializedCountPromise = null;
+const serializedCountListeners = new Set();
+
+function serializedCountKey(productId = '', variantId = '', branchId = '', inventoryType = 'retail') {
+  return [String(productId || ''), String(variantId || ''), String(branchId || ''), String(inventoryType || 'retail')].join('::');
+}
+
+function notifySerializedCounts() {
+  serializedCountListeners.forEach((listener) => {
+    try { listener(); } catch {}
+  });
+}
+
+export function getServerSerializedUnitCount({ productId = '', variantId = '', branchId = '', inventoryType = 'retail' } = {}) {
+  if (!serializedCountMap) return null;
+  return Number(serializedCountMap.get(serializedCountKey(productId, variantId, branchId, inventoryType)) || 0);
+}
+
+export function resolveSerializedStockCount({ productId = '', variantId = '', branchId = '', inventoryType = 'retail', fallback = 0 } = {}) {
+  const serverCount = getServerSerializedUnitCount({ productId, variantId, branchId, inventoryType });
+  return serverCount == null ? Number(fallback || 0) : serverCount;
+}
+
+export function subscribeSerializedUnitCounts(listener) {
+  serializedCountListeners.add(listener);
+  return () => serializedCountListeners.delete(listener);
+}
+
+export function loadSerializedUnitCounts({ force = false } = {}) {
+  if (!force && serializedCountPromise) return serializedCountPromise;
+  const request = fetchJson('/api/product-units/counts', { timeoutMs: 60000 }).then((rows) => {
+    const next = new Map();
+    (Array.isArray(rows) ? rows : []).forEach((row) => {
+      next.set(
+        serializedCountKey(row?.productId, row?.variantId, row?.branchId, row?.inventoryType || 'retail'),
+        Number(row?.count || 0)
+      );
+    });
+    serializedCountMap = next;
+    notifySerializedCounts();
+    return next;
+  }).catch(() => {
+    if (serializedCountPromise === request) serializedCountPromise = null;
+    return null;
+  });
+  serializedCountPromise = request;
+  return request;
+}
+
+function scheduleSerializedCountRefresh() {
+  clearTimeout(scheduleSerializedCountRefresh.timer);
+  scheduleSerializedCountRefresh.timer = setTimeout(() => {
+    loadSerializedUnitCounts({ force: true });
+  }, 600);
+}
 const REQUEST_CACHE_TTL_MS = 4000;
 const listRequestCache = new Map();
 
@@ -259,6 +315,7 @@ export function markSoldProductUnits(unitIds = []) {
   const next = readCache().map(row => unitIds.map(String).includes(String(row._id)) ? { ...row, status: 'sold', reservationToken: '', reservedAt: null, soldAt: new Date().toISOString(), offlineCached: true } : row);
   writeCache(next);
   invalidateListRequestCache();
+  scheduleSerializedCountRefresh();
   // #region debug-point A:frontend-mark-sold-cache
   reportQueuedSalesImeiDebug({
     hypothesisId: 'A',
@@ -297,6 +354,7 @@ export function restoreProductUnitsToStock(unitIds = []) {
   ));
   writeCache(next);
   invalidateListRequestCache();
+  scheduleSerializedCountRefresh();
 }
 
 export function listProductUnits(params = {}) {
@@ -393,6 +451,7 @@ export function reserveProductUnit(body) {
     timeoutMs: 30000
   }).then(row => {
     mergeRows([row]);
+    scheduleSerializedCountRefresh();
     return row;
   }).finally(() => invalidateListRequestCache());
 }
@@ -415,6 +474,7 @@ export function scanProductUnit(body) {
     timeoutMs: 15000
   }).then(row => {
     mergeRows([row]);
+    scheduleSerializedCountRefresh();
     return row;
   }).finally(() => invalidateListRequestCache());
 }
@@ -429,6 +489,7 @@ export function releaseProductUnits(body) {
     timeoutMs: 30000
   }).then(result => {
     releaseLocalUnits(body || {});
+    scheduleSerializedCountRefresh();
     return result;
   }).finally(() => invalidateListRequestCache());
 }

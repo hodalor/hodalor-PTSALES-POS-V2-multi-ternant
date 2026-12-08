@@ -23,6 +23,7 @@ import OfflineQueueIndicator from '../components/OfflineQueueIndicator';
 import { confirmDialog, promptDialog } from '../utils/dialogs';
 import { isFeatureEnabled } from '../utils/featureFlags';
 import * as productUnitsApi from '../api/productUnits';
+import { loadSerializedUnitCounts, resolveSerializedStockCount, subscribeSerializedUnitCounts } from '../api/productUnits';
 import Modal from '../components/Modal';
 import BarcodeScannerModal from '../components/BarcodeScannerModal';
 import FilterSearchSelect from '../components/FilterSearchSelect';
@@ -550,7 +551,7 @@ function PosPage({ mode = 'retail' }) {
     });
     return out;
   }, [allowedPriceTiers, initialPriceTier, inventoryType, products, selectedPriceTier]);
-  const serializedStockRefreshKey = `${cart.items.length}:${liveSerializedUnits.length}:${reservingSerializedKeys.length}`;
+  const [serializedCountVersion, setSerializedCountVersion] = useState(0);
   const categoryOptions = useMemo(() => (
     Array.from(new Set(sellables.map((item) => String(item.category || '').trim()).filter(Boolean)))
       .sort((a, b) => a.localeCompare(b))
@@ -586,25 +587,11 @@ function PosPage({ mode = 'retail' }) {
       setBrandFilter('all');
     }
   }, [brandFilter, brandOptions]);
-  const serializedStockCountMap = useMemo(() => {
-    void serializedStockRefreshKey;
-    if (!activeBranchId) return new Map();
-    const cached = productUnitsApi.getCachedProductUnits({
-      branchId: activeBranchId,
-      inventoryType,
-      page: 1,
-      pageSize: 5000
-    });
-    const map = new Map();
-    (Array.isArray(cached?.rows) ? cached.rows : []).forEach((row) => {
-      const status = String(row.status || '');
-      const reservedForCurrentCart = status === 'reserved' && reservationToken && String(row.reservationToken || '') === String(reservationToken);
-      if (!(status === 'in_stock' || reservedForCurrentCart)) return;
-      const key = `${String(row.productId || '')}:${String(row.variantId || '')}`;
-      map.set(key, Number(map.get(key) || 0) + 1);
-    });
-    return map;
-  }, [activeBranchId, inventoryType, reservationToken, serializedStockRefreshKey]);
+  useEffect(() => {
+    const unsubscribe = subscribeSerializedUnitCounts(() => setSerializedCountVersion((version) => version + 1));
+    loadSerializedUnitCounts();
+    return unsubscribe;
+  }, []);
   const filtered = useMemo(() => {
     if (missingInventoryBranch) return [];
     const q = query.trim().toLowerCase();
@@ -1180,18 +1167,14 @@ function PosPage({ mode = 'retail' }) {
   }
 
   function getSerializedVisibleStockForBranch(p) {
-    const key = `${String(p.productId || p.id || '')}:${String(p.variantId || '')}`;
-    if (serializedStockCountMap.has(key)) {
-      return Number(serializedStockCountMap.get(key) || 0);
-    }
-    const exactCount = productUnitsApi.getEffectiveCachedProductUnitCount({
+    void serializedCountVersion;
+    return resolveSerializedStockCount({
       productId: p.productId || p.id,
       variantId: p.variantId || '',
       branchId: activeBranchId,
       inventoryType,
-      reservationToken
+      fallback: getBranchStock(p, stockBranchId, inventoryType)
     });
-    return exactCount?.hasCache ? Number(exactCount.count || 0) : 0;
   }
 
   function visibleStockForProduct(p) {

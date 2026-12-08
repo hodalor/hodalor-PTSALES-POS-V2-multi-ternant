@@ -9,6 +9,7 @@ import { productSpec } from '../utils/productSpec';
 import * as productsApi from '../api/products';
 import * as stockApi from '../api/stock';
 import * as productUnitsApi from '../api/productUnits';
+import { loadSerializedUnitCounts, resolveSerializedStockCount, subscribeSerializedUnitCounts } from '../api/productUnits';
 import * as settingsApi from '../api/settings';
 import Modal from '../components/Modal';
 import TenantLimitUpgradeModal from '../components/TenantLimitUpgradeModal';
@@ -254,17 +255,6 @@ function getVariantQuantityForContext(variant, branchId, inventoryType) {
   return Number(variant?.[stockField]?.[branchId] || 0);
 }
 
-function getSerializedCachedUnitsCount(productId, variantId, branchId, inventoryType) {
-  const cached = productUnitsApi.getCachedProductUnitCount({
-    productId,
-    variantId,
-    branchId,
-    inventoryType,
-    status: 'in_stock'
-  });
-  return cached?.hasCache ? Number(cached.count || 0) : null;
-}
-
 function buildVariantStockMaps(quantity, branchId, inventoryType) {
   const qty = Number(quantity || 0);
   const next = {
@@ -398,6 +388,7 @@ function ProductsPage() {
   const [productShape, setProductShape] = useState('quantity');
   const [initialStockUnit, setInitialStockUnit] = useState('');
   const [serializedModalProduct, setSerializedModalProduct] = useState(null);
+  const [serializedCountVersion, setSerializedCountVersion] = useState(0);
   const [variantModalProduct, setVariantModalProduct] = useState(null);
   const [serializedEntriesText, setSerializedEntriesText] = useState('');
   const [serializedUnits, setSerializedUnits] = useState([]);
@@ -452,18 +443,25 @@ function ProductsPage() {
   const serializedVariantRequired = serializedVariantOptions.length > 0;
   const serializedVariantReady = !serializedVariantRequired || Boolean(String(serializedVariantId || '').trim());
 
+  useEffect(() => {
+    const unsubscribe = subscribeSerializedUnitCounts(() => setSerializedCountVersion((version) => version + 1));
+    loadSerializedUnitCounts();
+    return unsubscribe;
+  }, []);
+
   function getDisplayStockValue(product, variant = null, branchId = currentBranchId, inventoryType = currentInventoryType) {
+    void serializedCountVersion;
     const stockField = getInventoryStockField(inventoryType);
     const entity = variant || product;
     const numeric = Number(entity?.[stockField]?.[branchId] || 0);
     if (String(product?.trackType || 'quantity') !== 'serialized') return numeric;
-    const cached = getSerializedCachedUnitsCount(
-      String(product?.id || product?._id || ''),
-      String(variant?.id || ''),
-      String(branchId || ''),
-      inventoryType
-    );
-    return cached == null ? numeric : cached;
+    return resolveSerializedStockCount({
+      productId: product?.id || product?._id || '',
+      variantId: variant?.id || '',
+      branchId,
+      inventoryType,
+      fallback: numeric
+    });
   }
 
   const filteredCatalogProducts = useMemo(() => {
