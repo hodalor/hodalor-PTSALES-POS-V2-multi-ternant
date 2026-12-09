@@ -22,8 +22,13 @@
   --active: #0ea5e9;
 }
 
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
 html, body, #root {
-  height: 100dvh;
+  height: 100%;
+  min-height: 100dvh;
   background: var(--bg);
   color: var(--text);
   font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Helvetica Neue, Arial, "Apple Color Emoji", "Segoe UI Emoji";
@@ -32,8 +37,11 @@ html, body, #root {
 
 .layout {
   display: grid;
-  grid-template-columns: 240px 1fr;
-  min-height: 100vh;
+  grid-template-columns: 240px minmax(0, 1fr);
+  height: 100dvh;
+  min-height: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .sidebar {
@@ -46,16 +54,19 @@ html, body, #root {
   position: sticky;
   top: 0;
   height: 100dvh;
+  max-height: 100dvh;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  padding-bottom: 12px;
+  min-height: 0;
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
 }
 .sidebar-brand {
   display: flex;
   align-items: center;
   gap: 8px;
   margin-bottom: 16px;
+  flex: 0 0 auto;
 }
 .sidebar-brand img.sidebar-wordmark {
   width: 100%;
@@ -80,19 +91,24 @@ html, body, #root {
   grid-auto-rows: max-content;
   align-content: start;
   gap: 6px;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   flex: 1 1 auto;
-  /* Hide scrollbar but keep scroll working */
-  -ms-overflow-style: none;      /* IE and old Edge */
-  scrollbar-width: none;         /* Firefox */
-  padding-bottom: 12px;
+  min-height: 0;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.45) transparent;
+  padding-bottom: calc(20px + env(safe-area-inset-bottom));
 }
 .sidebar-nav::-webkit-scrollbar {
-  width: 0px;                    /* Chrome/Safari */
-  height: 0px;
+  width: 6px;
+  height: 6px;
 }
 .sidebar-nav::-webkit-scrollbar-thumb {
-  background: transparent;
+  background: rgba(148, 163, 184, 0.45);
+  border-radius: 999px;
 }
 .sidebar .section-label {
   margin: 14px 10px 8px;
@@ -136,6 +152,8 @@ html, body, #root {
   display: flex;
   flex-direction: column;
   height: 100dvh;
+  min-width: 0;
+  max-width: 100%;
   overflow: hidden;
 }
 .main {
@@ -143,6 +161,9 @@ html, body, #root {
   overflow: auto;
   flex: 1 1 auto;
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
 }
 .main.pos-main-shell {
   padding: 0;
@@ -1232,10 +1253,15 @@ html, body, #root {
 
 .login-page {
   position: relative;
-  display: grid;
-  place-items: center;
-  min-height: 100vh;
-  padding: 28px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding: max(28px, env(safe-area-inset-top)) 28px max(28px, env(safe-area-inset-bottom));
   background:
     radial-gradient(circle at top left, rgba(56, 189, 248, 0.16), transparent 28%),
     radial-gradient(circle at top right, rgba(168, 85, 247, 0.14), transparent 26%),
@@ -1255,10 +1281,11 @@ html, body, #root {
 .login-shell {
   position: relative;
   z-index: 1;
-  width: fit-content;
+  width: min(100%, 1080px);
   max-width: 100%;
+  margin: auto;
   display: grid;
-  grid-template-columns: max-content minmax(320px, 390px);
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 400px);
   gap: 18px;
   align-items: stretch;
   justify-content: center;
@@ -1283,8 +1310,9 @@ html, body, #root {
   border-radius: 24px;
   padding: 24px;
   min-height: 460px;
-  width: fit-content;
+  width: 100%;
   max-width: 100%;
+  min-width: 0;
   color: #e2e8f0;
   background:
     radial-gradient(circle at 18% 18%, rgba(52, 211, 153, 0.18), transparent 25%),
@@ -1377,9 +1405,10 @@ html, body, #root {
   background: rgba(15, 23, 42, 0.42);
   border: 1px solid rgba(148, 163, 184, 0.16);
   backdrop-filter: blur(12px);
-  display: inline-grid;
-  width: fit-content;
+  display: grid;
+  width: 100%;
   max-width: 100%;
+  min-width: 0;
   align-self: start;
 }
 .login-solution-kicker {
@@ -1394,14 +1423,14 @@ html, body, #root {
   grid-template-columns: 1fr;
   gap: 10px;
   margin-top: 10px;
-  width: fit-content;
+  width: 100%;
   max-width: 100%;
 }
 .login-solution-card {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: flex-start;
-  width: fit-content;
+  width: 100%;
   min-width: 0;
   max-width: 100%;
   padding: 10px 16px;
@@ -1427,7 +1456,8 @@ html, body, #root {
   color: #f8fafc;
   font-size: 13px;
   font-weight: 800;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .login-card-header {
   margin-bottom: 12px;
@@ -2111,7 +2141,7 @@ html, body, #root {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 50;
+  z-index: 120;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2121,7 +2151,7 @@ html, body, #root {
 }
 .modal-panel {
   width: min(92vw, 760px);
-  max-height: 90vh;
+  max-height: min(90dvh, 90vh);
   display: flex;
   flex-direction: column;
   border-radius: 20px;
@@ -2178,6 +2208,8 @@ html, body, #root {
 .modal-body {
   padding: 22px;
   overflow-y: auto;
+  min-height: 0;
+  -webkit-overflow-scrolling: touch;
 }
 .modal-body p,
 .modal-body label,
@@ -4100,12 +4132,14 @@ html, body, #root {
     position: fixed;
     left: 0;
     top: 0;
-    width: 80vw;
-    max-width: 300px;
-    height: 100vh;
-    transform: translateX(-100%);
+    width: min(86vw, 320px);
+    max-width: 320px;
+    height: 100dvh;
+    max-height: 100dvh;
+    padding-top: max(16px, env(safe-area-inset-top));
+    transform: translateX(-105%);
     transition: transform 0.2s ease;
-    z-index: 20;
+    z-index: 90;
   }
   .layout.sidebar-open .sidebar {
     transform: translateX(0);
@@ -4117,8 +4151,8 @@ html, body, #root {
     display: block;
     position: fixed;
     inset: 0;
-    background: rgba(2,6,23,0.4);
-    z-index: 19;
+    background: rgba(2,6,23,0.45);
+    z-index: 85;
   }
   .topbar .brand {
     gap: 6px;
@@ -4147,13 +4181,17 @@ html, body, #root {
     justify-content: center;
   }
   .login-page {
-    padding: 16px;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
   }
   .login-shell {
-    grid-template-columns: 1fr;
+    width: 100%;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .login-card {
+    order: -1;
   }
   .login-hero {
-    min-height: auto;
+    min-height: 0;
     padding: 18px;
   }
   .login-card {
@@ -4236,9 +4274,21 @@ html, body, #root {
   .toolbar-inline,
   .pos-toolbar,
   .goods-filter-card,
-  .inventory-toolbar-inline {
+  .inventory-toolbar-inline,
+  .goods-stats-grid,
+  .cashdrawer-action-row,
+  .product-form-grid,
+  .dashboard-grid-2,
+  .dashboard-grid-3,
+  .dashboard-table-layout {
     flex-wrap: wrap;
     grid-template-columns: 1fr;
+  }
+  .goods-filter-card .goods-filter-note {
+    white-space: normal;
+  }
+  .product-grid {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
   }
   .serialized-picker-layout {
     grid-template-columns: 1fr;
@@ -4399,16 +4449,185 @@ html, body, #root {
   }
 }
 @media (max-width: 992px) {
+  .layout,
+  .layout.collapsed,
   .layout.pos-route.collapsed {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .layout.collapsed .sidebar-title,
+  .layout.collapsed .section-label,
+  .layout.collapsed .sidebar-text {
+    display: inline;
+  }
+  .layout.collapsed .sidebar-link,
+  .layout.collapsed .sidebar-group-toggle {
+    justify-content: flex-start;
+    padding: 11px 12px;
+  }
+  .layout.collapsed .sidebar-wordmark {
+    display: block;
+  }
+  .layout.collapsed .sidebar-mark {
+    display: none;
+  }
+  .layout.collapsed .sidebar {
+    width: min(86vw, 320px);
+    max-width: 320px;
+    height: 100dvh;
+    max-height: 100dvh;
+    padding: 16px 12px;
+    padding-top: max(16px, env(safe-area-inset-top));
+    visibility: visible;
+    overflow: hidden;
+  }
+  .layout.pos-route.collapsed {
+    grid-template-columns: minmax(0, 1fr);
   }
   .layout.pos-route.collapsed .sidebar {
-    width: 80vw;
-    max-width: 300px;
+    width: min(86vw, 320px);
+    max-width: 320px;
     padding: 16px 12px;
+    padding-top: max(16px, env(safe-area-inset-top));
     visibility: visible;
+    overflow: hidden;
   }
   .layout.pos-route.collapsed .pos-layout {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .main {
+    padding: 12px;
+  }
+  .main h1,
+  .goods-page-title {
+    font-size: 1.45rem;
+  }
+  .page-subtitle,
+  .page-subtitle-compact,
+  .goods-page-subtitle {
+    font-size: 0.92rem;
+  }
+  .breadcrumbs {
+    padding: 8px 12px;
+    overflow-x: auto;
+    white-space: nowrap;
+  }
+  .topbar {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  .topbar .brand {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+  .topbar .topbar-branch-select,
+  .topbar .topbar-branch-badge {
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
+    max-width: none;
+    margin-left: 0;
+  }
+  .topbar-actions,
+  .topbar > div:last-child {
+    flex: 1 1 100%;
+    width: 100%;
+    justify-content: flex-start;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .topbar-subscription-badge {
+    display: none;
+  }
+  .topbar-language-select {
+    width: 78px;
+    min-width: 78px;
+    max-width: 78px;
+  }
+  .stats-grid,
+  .goods-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .product-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .product-list-item,
+  .product-list-item .meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .product-list-item .price,
+  .product-list-item .stock {
+    text-align: left;
+    white-space: normal;
+  }
+  .login-form input,
+  .login-form select,
+  .input,
+  .select,
+  textarea {
+    font-size: 16px;
+  }
+  .login-card-header h2 {
+    font-size: 20px;
+  }
+  .modal-backdrop {
+    padding: max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom));
+    align-items: flex-end;
+  }
+  .modal-panel {
+    width: 100%;
+    max-height: min(94dvh, 100%);
+    border-radius: 18px 18px 12px 12px;
+  }
+  .page-header,
+  .goods-page-header,
+  .approval-toolbar {
+    align-items: stretch;
+  }
+  .page-header-actions,
+  .filter-actions,
+  .login-support-actions {
+    width: 100%;
+  }
+  .page-header-actions .btn,
+  .filter-actions .btn {
+    flex: 1 1 auto;
+  }
+}
+
+@media (max-width: 480px) {
+  .captcha-row {
+    grid-template-columns: minmax(0, 1fr) 42px;
+    grid-template-areas:
+      "input input"
+      "code refresh";
+  }
+  .captcha-row input {
+    grid-area: input;
+  }
+  .captcha-row .captcha-box {
+    grid-area: code;
+    grid-column: auto;
+    min-height: 42px;
+    width: 100%;
+  }
+  .captcha-row .login-captcha-refresh {
+    grid-area: refresh;
+    margin: 0;
+    width: 42px;
+  }
+  .stats-grid,
+  .goods-stats-grid {
+    grid-template-columns: 1fr;
+  }
+  .login-brand--hero img,
+  .login-byznova-logo {
+    width: min(100%, 220px);
+    max-height: 48px;
   }
 }
