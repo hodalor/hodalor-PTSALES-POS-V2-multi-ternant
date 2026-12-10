@@ -271,7 +271,25 @@ export async function listSerializedUnits({ productId = '', variantId = '', bran
     filter.status = String(status);
   }
   if (query) {
-    const queryRegex = new RegExp(String(query).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+    const rawQuery = String(query || '').trim();
+    const escapedQuery = rawQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const digitsOnly = /^\d+$/.test(rawQuery);
+    const suffixLookup = digitsOnly && rawQuery.length === 4;
+    const exactCodeLookup = digitsOnly && rawQuery.length >= 14;
+    if (suffixLookup || exactCodeLookup) {
+      const codeRegex = new RegExp(suffixLookup ? `${escapedQuery}$` : `^${escapedQuery}$`, 'i');
+      const queryFilter = [
+        { imei: codeRegex },
+        { serialNumber: codeRegex }
+      ];
+      if (availabilityFilter) {
+        delete filter.$or;
+        filter.$and = [{ $or: availabilityFilter }, { $or: queryFilter }];
+      } else {
+        filter.$or = queryFilter;
+      }
+    } else {
+    const queryRegex = new RegExp(escapedQuery, 'i');
     const matchedProducts = await Product.find({
       $or: [
         { name: queryRegex },
@@ -294,6 +312,7 @@ export async function listSerializedUnits({ productId = '', variantId = '', bran
       filter.$and = [{ $or: availabilityFilter }, { $or: queryFilter }];
     } else {
       filter.$or = queryFilter;
+    }
     }
   }
   const safePageSize = Math.min(500, Math.max(1, Number(pageSize || 30) || 30));
