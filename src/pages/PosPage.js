@@ -37,27 +37,35 @@ import { comboSetsAvailable, isComboLine, promotionAppliesToBranch, roundPromoMo
 import * as promotionsApi from '../api/promotions';
 import { filterBranchesByType, normalizeBranchType } from '../utils/branchTypes';
 import { getProductBrand, getProductSearchText } from '../utils/productSearch';
+import { evaluateCustomerCreditSale, getLiveCustomerOutstanding, parseCreditLimit } from '../utils/customerCredit';
 
 function imeiLookupMode(value) {
   const text = String(value || '').trim();
-  if (!/^\d+$/.test(text)) return '';
-  if (text.length === 4) return 'suffix';
-  if (text.length >= 14) return 'exact';
-  return '';
+  return /^\d{4,}$/.test(text) ? 'serial' : '';
 }
 
-function unitMatchesImeiLookup(unit, query, mode) {
+function unitMatchesImeiLookup(unit, query) {
   const needle = String(query || '').trim().toLowerCase();
-  const codes = [unit?.imei, unit?.serialNumber].map((value) => String(value || '').trim().toLowerCase()).filter(Boolean);
-  if (!needle || !mode) return false;
-  if (mode === 'exact') return codes.some((code) => code === needle);
-  return codes.some((code) => code.endsWith(needle));
+  if (!needle) return false;
+  return [unit?.imei, unit?.serialNumber]
+    .map((value) => String(value || '').trim().toLowerCase())
+    .filter(Boolean)
+    .some((code) => code.includes(needle));
 }
 
 function compactSearchText(value) {
   return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
-import { evaluateCustomerCreditSale, getLiveCustomerOutstanding, parseCreditLimit } from '../utils/customerCredit';
+
+function serialMatchRank(unit, query) {
+  const needle = String(query || '').trim().toLowerCase();
+  const codes = [unit?.imei, unit?.serialNumber].map((value) => String(value || '').trim().toLowerCase()).filter(Boolean);
+  if (!needle || codes.length === 0) return 99;
+  if (codes.some((code) => code === needle)) return 0;
+  if (codes.some((code) => code.endsWith(needle))) return 1;
+  if (codes.some((code) => code.startsWith(needle))) return 2;
+  return 3;
+}
 
 function reportQueuedSalesImeiDebug() {}
 function reportEbkTmpReceiptDebug() {}
@@ -328,7 +336,6 @@ function PosPage({ mode = 'retail' }) {
   const [serializedCameraOpen, setSerializedCameraOpen] = useState(false);
   const [reservingSerializedKeys, setReservingSerializedKeys] = useState([]);
   const [liveSerializedUnits, setLiveSerializedUnits] = useState([]);
-  const [imeiPopupDismissed, setImeiPopupDismissed] = useState('');
   const [deletingHeldId, setDeletingHeldId] = useState('');
   const serializedScanInputRef = useRef(null);
   const serializedLoadSeqRef = useRef(0);
@@ -621,15 +628,29 @@ function PosPage({ mode = 'retail' }) {
       const text = `${getProductSearchText(p)} ${productSpec(p)}`.toLowerCase();
       const compactQuery = compactSearchText(q);
       const compactText = compactSearchText(text);
-      if (text.includes(q) || (compactQuery.length >= 3 && compactText.includes(compactQuery))) return true;
-      if (!imeiLookupMode(q)) return false;
-      return liveSerializedUnits.some((unit) =>
+      const serialHit = liveSerializedUnits.some((unit) =>
         String(unit.productId || '') === String(p.productId || p.id || '')
         && String(unit.variantId || '') === String(p.variantId || '')
       );
+      if (imeiLookupMode(q)) {
+        const sku = compactSearchText(p.sku);
+        const barcode = compactSearchText(p.barcode);
+        return serialHit || sku === compactQuery || barcode === compactQuery;
+      }
+      return text.includes(q) || (compactQuery.length >= 3 && compactText.includes(compactQuery));
     }).sort((a, b) => {
       const compactQuery = compactSearchText(q);
+      const serialMode = Boolean(imeiLookupMode(q));
       const rank = (item) => {
+        if (serialMode) {
+          const best = liveSerializedUnits
+            .filter((unit) =>
+              String(unit.productId || '') === String(item.productId || item.id || '')
+              && String(unit.variantId || '') === String(item.variantId || '')
+            )
+            .reduce((bestRank, unit) => Math.min(bestRank, serialMatchRank(unit, q)), 99);
+          return best;
+        }
         const sku = compactSearchText(item.sku);
         const barcode = compactSearchText(item.barcode);
         if (sku && (sku === compactQuery || barcode === compactQuery)) return 0;
@@ -1234,10 +1255,10 @@ function PosPage({ mode = 'retail' }) {
       return undefined;
     }
     const requestId = ++liveSerializedSearchSeqRef.current;
-    const keepMatch = (row) => unitMatchesImeiLookup(row, normalized, mode);
+    const keepMatch = (row) => unitMatchesImeiLookup(row, normalized);
     const timer = setTimeout(async () => {
       try {
-        if (mode === 'exact') {
+        if (normalized.length >= 14) {
           try {
             const exact = await productUnitsApi.lookupProductUnit(normalized);
             if (requestId !== liveSerializedSearchSeqRef.current) return;
@@ -1269,24 +1290,26 @@ function PosPage({ mode = 'retail' }) {
         if (requestId !== liveSerializedSearchSeqRef.current) return;
         setLiveSerializedUnits([]);
       }
-    }, mode === 'exact' ? 40 : 180);
+    }, normalized.length >= 14 ? 40 : 180);
     return () => clearTimeout(timer);
   }, [query, activeBranchId, inventoryType, reservationToken]);
   const imeiPopupMatches = useMemo(() => {
     const mode = imeiLookupMode(query);
     if (!mode) return [];
-    return liveSerializedUnits.flatMap((unit) => {
-      const product = sellables.find((item) =>
-        String(item.productId || item.id || '') === String(unit.productId || '')
-        && String(item.variantId || '') === String(unit.variantId || '')
-      );
-      return product ? [{ unit, product }] : [];
-    });
+    return liveSerializedUnits
+      .flatMap((unit) => {
+        const product = sellables.find((item) =>
+          String(item.productId || item.id || '') === String(unit.productId || '')
+          && String(item.variantId || '') === String(unit.variantId || '')
+        );
+        return product ? [{ unit, product }] : [];
+      })
+      .sort((a, b) => {
+        const rankDiff = serialMatchRank(a.unit, query) - serialMatchRank(b.unit, query);
+        if (rankDiff !== 0) return rankDiff;
+        return String(a.unit.imei || a.unit.serialNumber || '').localeCompare(String(b.unit.imei || b.unit.serialNumber || ''));
+      });
   }, [liveSerializedUnits, query, sellables]);
-  const showImeiPopup = Boolean(imeiLookupMode(query))
-    && String(query || '').trim() !== imeiPopupDismissed
-    && imeiPopupMatches.length > 0;
-
   const subtotal = cart.items.reduce((sum, i) => sum + (i.price || 0) * (i.quantity || 1), 0);
   const groupedCartItems = useMemo(() => groupCartItemsForDisplay(cart.items), [cart.items]);
   const serializedPickerCartItems = useMemo(() => {
@@ -1478,6 +1501,7 @@ function PosPage({ mode = 'retail' }) {
         });
       }
       toast.show(`Added unit ${optimisticCode}`, { type: 'success' });
+      if (imeiLookupMode(query)) setQuery('');
     } catch (e) {
       removeUnitFromCart(optimisticUnitId);
       setSerializedPickerProduct(product);
@@ -2524,6 +2548,44 @@ function PosPage({ mode = 'retail' }) {
               : t('Create a distribution branch first before using Distribution POS or recording distribution stock.')}
           </div>
         )}
+        {imeiLookupMode(query) && imeiPopupMatches.length > 0 && (
+          <div className="card" style={{ marginTop: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', marginBottom: 8 }}>
+              <strong>{imeiPopupMatches.length === 1 ? t('Matching serial') : t('Matching serials')}</strong>
+              <span style={{ color: '#64748b', fontSize: 12 }}>
+                {imeiPopupMatches.length === 1 ? t('1 match') : `${imeiPopupMatches.length} matches`}
+              </span>
+            </div>
+            <div style={{ display: 'grid', gap: 8, maxHeight: 280, overflow: 'auto' }}>
+              {imeiPopupMatches.map(({ unit, product }) => (
+                <div
+                  key={String(unit._id || `${unit.imei || ''}-${unit.serialNumber || ''}`)}
+                  style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', flexWrap: 'wrap', padding: 10, border: '1px solid #e2e8f0', borderRadius: 12, background: '#fff' }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 800 }}>{product.name}</div>
+                    <div style={{ color: '#64748b', fontSize: 12 }}>
+                      {product.sku}{productSpec(product) ? ` • ${productSpec(product)}` : ''}
+                    </div>
+                    <div style={{ color: '#0f172a', fontSize: 13, marginTop: 4 }}>{t('IMEI')}: {unit.imei || '—'}</div>
+                    <div style={{ color: '#64748b', fontSize: 12 }}>{t('Serial')}: {unit.serialNumber || '—'}</div>
+                  </div>
+                  <div style={{ display: 'grid', gap: 6, justifyItems: 'end' }}>
+                    <div style={{ fontWeight: 800 }}>{formatCurrency(product.price, settings)}</div>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => addSerializedUnitToCart(product, unit)}
+                      disabled={isSerializedAlreadyInCart(unit) || isSerializedPending(unit)}
+                    >
+                      {isSerializedAlreadyInCart(unit) ? t('In cart') : isSerializedPending(unit) ? t('Adding...') : t('Add')}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         {view === 'grid' ? (
           <div className="product-grid">
             {filtered.map(p => {
@@ -3094,36 +3156,6 @@ function PosPage({ mode = 'retail' }) {
           </button>
         </div>
         </div>
-        {showImeiPopup && (
-          <Modal
-            title={imeiLookupMode(query) === 'suffix' ? t('Last 4 digits') : t('IMEI match')}
-            onClose={() => setImeiPopupDismissed(String(query || '').trim())}
-            footer={<button className="btn" onClick={() => setImeiPopupDismissed(String(query || '').trim())}>{t('Close')}</button>}
-          >
-            <div style={{ display: 'grid', gap: 10 }}>
-              {imeiPopupMatches.map(({ unit, product }) => (
-                <div key={String(unit._id || `${unit.imei || ''}-${unit.serialNumber || ''}`)} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', flexWrap: 'wrap', padding: 12, border: '1px solid #e2e8f0', borderRadius: 14 }}>
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 800 }}>{product.name}</div>
-                    <div style={{ color: '#64748b', fontSize: 13 }}>{product.sku}{product.brand ? ` • ${product.brand}` : ''}</div>
-                    <div style={{ color: '#0f172a', fontSize: 13, marginTop: 4 }}>{t('IMEI')}: {unit.imei || '—'}</div>
-                    <div style={{ color: '#64748b', fontSize: 13 }}>{t('Serial')}: {unit.serialNumber || '—'}</div>
-                  </div>
-                  <div style={{ display: 'grid', gap: 6, justifyItems: 'end' }}>
-                    <div style={{ fontWeight: 800 }}>{formatCurrency(product.price, settings)}</div>
-                    <button
-                      className="btn btn-primary"
-                      onClick={() => addSerializedUnitToCart(product, unit)}
-                      disabled={isSerializedAlreadyInCart(unit) || isSerializedPending(unit)}
-                    >
-                      {isSerializedAlreadyInCart(unit) ? t('In cart') : isSerializedPending(unit) ? t('Adding...') : t('Add to cart')}
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </Modal>
-        )}
         {serializedPickerProduct && (
           <Modal
             title={`${t('Select Serialized Unit')} • ${serializedPickerProduct.name}`}
