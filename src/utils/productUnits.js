@@ -274,10 +274,9 @@ export async function listSerializedUnits({ productId = '', variantId = '', bran
     const rawQuery = String(query || '').trim();
     const escapedQuery = rawQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const digitsOnly = /^\d+$/.test(rawQuery);
-    const suffixLookup = digitsOnly && rawQuery.length === 4;
-    const exactCodeLookup = digitsOnly && rawQuery.length >= 14;
-    if (suffixLookup || exactCodeLookup) {
-      const codeRegex = new RegExp(suffixLookup ? `${escapedQuery}$` : `^${escapedQuery}$`, 'i');
+    const serialLookup = digitsOnly && rawQuery.length >= 4;
+    if (serialLookup) {
+      const codeRegex = new RegExp(escapedQuery, 'i');
       const queryFilter = [
         { imei: codeRegex },
         { serialNumber: codeRegex }
