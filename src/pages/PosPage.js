@@ -37,6 +37,26 @@ import { comboSetsAvailable, isComboLine, promotionAppliesToBranch, roundPromoMo
 import * as promotionsApi from '../api/promotions';
 import { filterBranchesByType, normalizeBranchType } from '../utils/branchTypes';
 import { getProductBrand, getProductSearchText } from '../utils/productSearch';
+
+function imeiLookupMode(value) {
+  const text = String(value || '').trim();
+  if (!/^\d+$/.test(text)) return '';
+  if (text.length === 4) return 'suffix';
+  if (text.length >= 14) return 'exact';
+  return '';
+}
+
+function unitMatchesImeiLookup(unit, query, mode) {
+  const needle = String(query || '').trim().toLowerCase();
+  const codes = [unit?.imei, unit?.serialNumber].map((value) => String(value || '').trim().toLowerCase()).filter(Boolean);
+  if (!needle || !mode) return false;
+  if (mode === 'exact') return codes.some((code) => code === needle);
+  return codes.some((code) => code.endsWith(needle));
+}
+
+function compactSearchText(value) {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
 import { evaluateCustomerCreditSale, getLiveCustomerOutstanding, parseCreditLimit } from '../utils/customerCredit';
 
 function reportQueuedSalesImeiDebug() {}
@@ -308,6 +328,7 @@ function PosPage({ mode = 'retail' }) {
   const [serializedCameraOpen, setSerializedCameraOpen] = useState(false);
   const [reservingSerializedKeys, setReservingSerializedKeys] = useState([]);
   const [liveSerializedUnits, setLiveSerializedUnits] = useState([]);
+  const [imeiPopupDismissed, setImeiPopupDismissed] = useState('');
   const [deletingHeldId, setDeletingHeldId] = useState('');
   const serializedScanInputRef = useRef(null);
   const serializedLoadSeqRef = useRef(0);
@@ -598,12 +619,24 @@ function PosPage({ mode = 'retail' }) {
       if (trackTypeFilter !== 'all' && getEffectiveTrackType(p) !== String(trackTypeFilter)) return false;
       if (!q) return true;
       const text = `${getProductSearchText(p)} ${productSpec(p)}`.toLowerCase();
-      if (text.includes(q)) return true;
-      if (q.length < 4) return false;
+      const compactQuery = compactSearchText(q);
+      const compactText = compactSearchText(text);
+      if (text.includes(q) || (compactQuery.length >= 3 && compactText.includes(compactQuery))) return true;
+      if (!imeiLookupMode(q)) return false;
       return liveSerializedUnits.some((unit) =>
         String(unit.productId || '') === String(p.productId || p.id || '')
         && String(unit.variantId || '') === String(p.variantId || '')
       );
+    }).sort((a, b) => {
+      const compactQuery = compactSearchText(q);
+      const rank = (item) => {
+        const sku = compactSearchText(item.sku);
+        const barcode = compactSearchText(item.barcode);
+        if (sku && (sku === compactQuery || barcode === compactQuery)) return 0;
+        if (sku.startsWith(compactQuery) || barcode.startsWith(compactQuery)) return 1;
+        return 2;
+      };
+      return rank(a) - rank(b);
     });
   }, [brandFilter, categoryFilter, liveSerializedUnits, missingInventoryBranch, query, sellables, trackTypeFilter]);
   const selectedCustomer = useMemo(() => {
@@ -1195,50 +1228,31 @@ function PosPage({ mode = 'retail' }) {
 
   useEffect(() => {
     const normalized = String(query || '').trim();
-    if (normalized.length < 4 || !activeBranchId) {
+    const mode = imeiLookupMode(normalized);
+    if (!mode || !activeBranchId) {
       setLiveSerializedUnits([]);
-      return;
+      return undefined;
     }
     const requestId = ++liveSerializedSearchSeqRef.current;
-    const cached = productUnitsApi.getCachedProductUnits({
-      branchId: activeBranchId,
-      inventoryType,
-      status: 'available',
-      reservationToken,
-      query: normalized,
-      page: 1,
-      pageSize: 12
-    });
-    setLiveSerializedUnits(Array.isArray(cached?.rows) ? cached.rows : []);
-    const likelyExactCode = normalized.length >= 8 && !/\s/.test(normalized);
+    const keepMatch = (row) => unitMatchesImeiLookup(row, normalized, mode);
     const timer = setTimeout(async () => {
-      const mergeUniqueUnits = (rows = []) => {
-        const seen = new Set();
-        return rows.filter((row) => {
-          const key = String(row?._id || `${row?.imei || ''}-${row?.serialNumber || ''}`);
-          if (!key || seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
-      };
       try {
-        if (likelyExactCode) {
+        if (mode === 'exact') {
           try {
             const exact = await productUnitsApi.lookupProductUnit(normalized);
             if (requestId !== liveSerializedSearchSeqRef.current) return;
             const validExact = exact
+              && keepMatch(exact)
               && String(exact.branchId || '') === String(activeBranchId || '')
               && String(exact.inventoryType || 'retail') === inventoryType
               && ['in_stock', 'reserved'].includes(String(exact.status || ''))
               && (String(exact.status || '') !== 'reserved' || String(exact.reservationToken || '') === String(reservationToken || ''));
             if (validExact) {
-              setLiveSerializedUnits((prev) => mergeUniqueUnits([exact, ...(Array.isArray(prev) ? prev : [])]).slice(0, 12));
+              setLiveSerializedUnits([exact]);
               return;
             }
           } catch {}
         }
-      } catch {}
-      try {
         const result = await productUnitsApi.listProductUnits({
           branchId: activeBranchId,
           inventoryType,
@@ -1246,17 +1260,32 @@ function PosPage({ mode = 'retail' }) {
           reservationToken,
           query: normalized,
           page: 1,
-          pageSize: 12
+          pageSize: 50
         });
         if (requestId !== liveSerializedSearchSeqRef.current) return;
-        setLiveSerializedUnits(Array.isArray(result?.rows) ? result.rows : []);
+        const rows = (Array.isArray(result?.rows) ? result.rows : []).filter(keepMatch);
+        setLiveSerializedUnits(rows);
       } catch {
         if (requestId !== liveSerializedSearchSeqRef.current) return;
         setLiveSerializedUnits([]);
       }
-    }, likelyExactCode ? 40 : 90);
+    }, mode === 'exact' ? 40 : 180);
     return () => clearTimeout(timer);
   }, [query, activeBranchId, inventoryType, reservationToken]);
+  const imeiPopupMatches = useMemo(() => {
+    const mode = imeiLookupMode(query);
+    if (!mode) return [];
+    return liveSerializedUnits.flatMap((unit) => {
+      const product = sellables.find((item) =>
+        String(item.productId || item.id || '') === String(unit.productId || '')
+        && String(item.variantId || '') === String(unit.variantId || '')
+      );
+      return product ? [{ unit, product }] : [];
+    });
+  }, [liveSerializedUnits, query, sellables]);
+  const showImeiPopup = Boolean(imeiLookupMode(query))
+    && String(query || '').trim() !== imeiPopupDismissed
+    && imeiPopupMatches.length > 0;
 
   const subtotal = cart.items.reduce((sum, i) => sum + (i.price || 0) * (i.quantity || 1), 0);
   const groupedCartItems = useMemo(() => groupCartItemsForDisplay(cart.items), [cart.items]);
@@ -3065,6 +3094,36 @@ function PosPage({ mode = 'retail' }) {
           </button>
         </div>
         </div>
+        {showImeiPopup && (
+          <Modal
+            title={imeiLookupMode(query) === 'suffix' ? t('Last 4 digits') : t('IMEI match')}
+            onClose={() => setImeiPopupDismissed(String(query || '').trim())}
+            footer={<button className="btn" onClick={() => setImeiPopupDismissed(String(query || '').trim())}>{t('Close')}</button>}
+          >
+            <div style={{ display: 'grid', gap: 10 }}>
+              {imeiPopupMatches.map(({ unit, product }) => (
+                <div key={String(unit._id || `${unit.imei || ''}-${unit.serialNumber || ''}`)} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', flexWrap: 'wrap', padding: 12, border: '1px solid #e2e8f0', borderRadius: 14 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 800 }}>{product.name}</div>
+                    <div style={{ color: '#64748b', fontSize: 13 }}>{product.sku}{product.brand ? ` • ${product.brand}` : ''}</div>
+                    <div style={{ color: '#0f172a', fontSize: 13, marginTop: 4 }}>{t('IMEI')}: {unit.imei || '—'}</div>
+                    <div style={{ color: '#64748b', fontSize: 13 }}>{t('Serial')}: {unit.serialNumber || '—'}</div>
+                  </div>
+                  <div style={{ display: 'grid', gap: 6, justifyItems: 'end' }}>
+                    <div style={{ fontWeight: 800 }}>{formatCurrency(product.price, settings)}</div>
+                    <button
+                      className="btn btn-primary"
+                      onClick={() => addSerializedUnitToCart(product, unit)}
+                      disabled={isSerializedAlreadyInCart(unit) || isSerializedPending(unit)}
+                    >
+                      {isSerializedAlreadyInCart(unit) ? t('In cart') : isSerializedPending(unit) ? t('Adding...') : t('Add to cart')}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Modal>
+        )}
         {serializedPickerProduct && (
           <Modal
             title={`${t('Select Serialized Unit')} • ${serializedPickerProduct.name}`}
