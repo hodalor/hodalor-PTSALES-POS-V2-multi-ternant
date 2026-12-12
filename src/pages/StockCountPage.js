@@ -1,0 +1,548 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useSelector } from 'react-redux';
+import { useAppLanguage } from '../utils/localization';
+import * as stockCountsApi from '../api/stockCounts';
+
+const PAGE_SIZES = [25, 50, 100];
+const EMPTY_LINES = [];
+
+function inventoryLabel(type) {
+  if (type === 'wholesale') return 'Distribution';
+  if (type === 'warehouse') return 'Warehouse';
+  return 'Retail';
+}
+
+function lineStatus(line, draftValue) {
+  const raw = draftValue !== undefined ? draftValue : line?.actualQty;
+  if (raw == null || raw === '') return 'pending';
+  const diff = Number(raw) - Number(line?.expectedQty || 0);
+  if (!Number.isFinite(diff)) return 'pending';
+  if (Math.abs(diff) < 0.0001) return 'matched';
+  return diff < 0 ? 'shortage' : 'overage';
+}
+
+function differenceOf(line, draftValue) {
+  const raw = draftValue !== undefined ? draftValue : line?.actualQty;
+  if (raw == null || raw === '') return null;
+  const diff = Number(raw) - Number(line?.expectedQty || 0);
+  return Number.isFinite(diff) ? Math.round(diff * 1000) / 1000 : null;
+}
+
+function formatWhen(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString(undefined, { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+function formatDay(value) {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString(undefined, { month: 'short', year: 'numeric' });
+}
+
+function statusLabel(status) {
+  if (status === 'pending_director' || status === 'pending_approval') return 'Pending Director';
+  if (status === 'pending_manager') return 'Pending Manager';
+  if (status === 'draft') return 'In Progress';
+  if (status === 'paused') return 'Paused';
+  if (status === 'approved') return 'Approved';
+  if (status === 'rejected') return 'Rejected';
+  return status || '';
+}
+
+function approvalGrants(inventoryType) {
+  if (inventoryType === 'warehouse') {
+    return {
+      director: ['approve_warehouse_director', 'approve_warehouse_stock_count_director'],
+      manager: ['approve_warehouse_manager', 'approve_warehouse_stock_count_manager']
+    };
+  }
+  if (inventoryType === 'wholesale') {
+    return {
+      director: ['approve_distribution_director', 'approve_distribution_stock_count_director'],
+      manager: ['approve_distribution_manager', 'approve_distribution_stock_count_manager']
+    };
+  }
+  return {
+    director: ['approve_retail_director', 'approve_retail_stock_count_director'],
+    manager: ['approve_retail_manager', 'approve_retail_stock_count_manager', 'approve_adjustments']
+  };
+}
+
+export default function StockCountPage() {
+  const { t } = useAppLanguage();
+  const branches = useSelector((state) => state.branches.branches || []);
+  const currentBranchId = useSelector((state) => state.settings.currentBranchId);
+  const settings = useSelector((state) => state.settings);
+  const auth = useSelector((state) => state.auth);
+  const currency = settings?.currencySymbol || settings?.currencyCode || 'GHS';
+  const [view, setView] = useState('home');
+  const [rows, setRows] = useState([]);
+  const [count, setCount] = useState(null);
+  const [branchId, setBranchId] = useState(currentBranchId || '');
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [filter, setFilter] = useState('all');
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [saveState, setSaveState] = useState('saved');
+  const [pendingSubmit, setPendingSubmit] = useState(false);
+  const draftRef = useRef({});
+  const [draft, setDraft] = useState({});
+  const saveTimer = useRef(null);
+  const requestRef = useRef(0);
+
+  const role = String(auth?.role || '').toLowerCase();
+  const grants = Array.isArray(auth?.grants) ? auth.grants : [];
+  const areaGrants = approvalGrants(count?.inventoryType);
+  const canDirectorApprove = ['admin', 'superadmin', 'director'].includes(role) || areaGrants.director.some((grant) => grants.includes(grant));
+  const canManagerApprove = ['admin', 'superadmin', 'manager'].includes(role) || areaGrants.manager.some((grant) => grants.includes(grant));
+  const sameAsDirector = String(auth?.user?.name || '').trim().toLowerCase() === String(count?.directorApproverName || '').trim().toLowerCase();
+  const canFinishManager = canManagerApprove && (!sameAsDirector || ['admin', 'superadmin'].includes(role));
+
+  const loadList = useCallback(async () => {
+    const list = await stockCountsApi.listStockCounts();
+    setRows(Array.isArray(list) ? list : []);
+  }, []);
+
+  useEffect(() => {
+    loadList().catch((err) => setError(err.message || 'Could not load stock counts'));
+  }, [loadList]);
+
+  useEffect(() => {
+    if (!branchId && currentBranchId) setBranchId(currentBranchId);
+  }, [branchId, currentBranchId]);
+
+  const openCount = useCallback(async (id, { silent } = {}) => {
+      const ticket = ++requestRef.current;
+    if (!silent) {
+        setLoading(true);
+        setFilter('all');
+        setPage(1);
+        setError('');
+      }
+    try {
+      const next = await stockCountsApi.getStockCount(id);
+      if (ticket !== requestRef.current) return;
+      setCount(next);
+      if (!silent) setView('count');
+    } catch (err) {
+      setError(err.message || 'Could not open stock count');
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!count?._id || !['draft', 'paused', 'pending_approval'].includes(count.status)) return undefined;
+    const timer = setInterval(() => {
+      openCount(count._id, { silent: true });
+    }, 20000);
+    return () => clearInterval(timer);
+  }, [count?._id, count?.status, openCount]);
+
+  const flushDraft = useCallback(async () => {
+    if (!count?._id) return;
+    const snapshot = { ...draftRef.current };
+    const lines = Object.entries(snapshot).map(([lineKey, actualQty]) => ({
+      lineKey,
+      actualQty: actualQty === '' ? null : Number(actualQty)
+    }));
+    if (!lines.length) return;
+    setSaveState('saving');
+    const saved = await stockCountsApi.saveStockCountLines(count._id, lines);
+    const nextDraft = { ...draftRef.current };
+    Object.keys(snapshot).forEach((key) => {
+      if (nextDraft[key] === snapshot[key]) delete nextDraft[key];
+    });
+    draftRef.current = nextDraft;
+    setDraft(nextDraft);
+    setCount(saved);
+    setSaveState('saved');
+  }, [count?._id]);
+
+  function scheduleSave() {
+    setSaveState('saving');
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      flushDraft().catch((err) => {
+        setSaveState('error');
+        setError(err.message || 'Could not save the count');
+      });
+    }, 700);
+  }
+
+  function updateActual(lineKey, value) {
+    if (value !== '' && !/^\d*\.?\d*$/.test(value)) return;
+    draftRef.current = { ...draftRef.current, [lineKey]: value };
+    setDraft(draftRef.current);
+    scheduleSave();
+  }
+
+  async function startCount() {
+    setBusy('start');
+    setError('');
+    try {
+      const branch = branches.find((item) => String(item.id) === String(branchId));
+      const created = await stockCountsApi.createStockCount({
+        branchId,
+        inventoryType: branch?.branchType || 'retail',
+        title: 'Full Stock Count'
+      });
+      draftRef.current = {};
+      setDraft({});
+      setCount(created);
+      setView('count');
+      await loadList();
+    } catch (err) {
+      if (err.data?.countId) {
+        setNotice('This branch already has an open count. Opening it.');
+        await openCount(err.data.countId);
+      } else {
+        setError(err.message || 'Could not start stock count');
+      }
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function runAction(name, task) {
+    setBusy(name);
+    setError('');
+    try {
+      if (saveTimer.current) {
+        clearTimeout(saveTimer.current);
+        await flushDraft();
+      }
+      const next = await task();
+      if (next) setCount(next);
+      setNotice('');
+      await loadList();
+    } catch (err) {
+      if (name === 'submit' && err.data?.pending) setPendingSubmit(true);
+      setError(err.message || 'Request failed');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  function exportCsv() {
+    const lines = count?.lines || [];
+    const header = ['Product', 'SKU', 'Category', 'Expiry', 'Opening', 'Received', 'Sold', 'Other', 'Expected', 'Actual', 'Difference', 'Status'];
+    const body = lines.map((line) => {
+      const diff = differenceOf(line, draft[line.lineKey]);
+      return [
+        line.name, line.sku, line.category, line.expiryDate ? formatDay(line.expiryDate) : '',
+        line.openingQty, line.receivedQty, line.soldQty, line.otherQty, line.expectedQty,
+        draft[line.lineKey] ?? (line.actualQty ?? ''), diff ?? '', lineStatus(line, draft[line.lineKey])
+      ];
+    });
+    const csv = [header, ...body].map((row) => row.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${count?.number || 'stock-count'}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const lines = useMemo(() => (Array.isArray(count?.lines) ? count.lines : EMPTY_LINES), [count]);
+  const cards = useMemo(() => {
+    const summary = { products: lines.length, counted: 0, matched: 0, shortages: 0, overages: 0, pending: 0, variance: 0 };
+    lines.forEach((line) => {
+      const status = lineStatus(line, draft[line.lineKey]);
+      const diff = differenceOf(line, draft[line.lineKey]);
+      if (status === 'pending') summary.pending += 1;
+      else summary.counted += 1;
+      if (status === 'matched') summary.matched += 1;
+      if (status === 'shortage') summary.shortages += 1;
+      if (status === 'overage') summary.overages += 1;
+      if (diff != null) summary.variance += diff * Number(line.costPrice || 0);
+    });
+    return summary;
+  }, [lines, draft]);
+
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return lines.filter((line) => {
+      const status = lineStatus(line, draft[line.lineKey]);
+      if (filter === 'matched' && status !== 'matched') return false;
+      if (filter === 'shortage' && status !== 'shortage') return false;
+      if (filter === 'overage' && status !== 'overage') return false;
+      if (filter === 'pending' && status !== 'pending') return false;
+      if (filter === 'counted' && status === 'pending') return false;
+      if (!needle) return true;
+      return `${line.name} ${line.sku} ${line.category}`.toLowerCase().includes(needle);
+    });
+  }, [lines, draft, filter, query]);
+
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const safePage = Math.min(page, pageCount);
+  const visible = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+  const editable = count && ['draft'].includes(count.status);
+  const openRows = rows.filter((row) => ['draft', 'paused', 'pending_approval', 'pending_director', 'pending_manager'].includes(row.status));
+  const historyRows = rows.filter((row) => ['approved', 'rejected', 'pending_approval', 'pending_director', 'pending_manager'].includes(row.status));
+
+  const totals = visible.reduce((acc, line) => {
+    acc.opening += Number(line.openingQty || 0);
+    acc.received += Number(line.receivedQty || 0);
+    acc.sold += Number(line.soldQty || 0);
+    acc.other += Number(line.otherQty || 0);
+    acc.expected += Number(line.expectedQty || 0);
+    const actualRaw = draft[line.lineKey] !== undefined ? draft[line.lineKey] : line.actualQty;
+    if (actualRaw !== '' && actualRaw != null) acc.actual += Number(actualRaw);
+    const diff = differenceOf(line, draft[line.lineKey]);
+    if (diff != null) acc.diff += diff;
+    return acc;
+  }, { opening: 0, received: 0, sold: 0, other: 0, expected: 0, actual: 0, diff: 0 });
+
+  if (view === 'count' && count) {
+    return (
+      <div className="stock-count-page">
+        <div className="stock-count-top">
+          <div>
+            <button className="btn" type="button" onClick={() => { requestRef.current += 1; setView('home'); setCount(null); }}>{t('Back')}</button>
+            <div className="stock-count-title-row">
+              <h2>{count.number}</h2>
+              <span className={`stock-count-pill status-${count.status}`}>{t(statusLabel(count.status))}</span>
+            </div>
+            <div className="stock-count-sub">
+              {count.title || t('Full Stock Count')} · {inventoryLabel(count.inventoryType)} · {count.branchName || t('Branch')} · {formatWhen(count.startedAt)}
+            </div>
+            <div className="stock-count-sub">
+              {t('Counted by')} {count.initiatorName || '—'}
+              {count.directorApproverName ? ` · ${t('Director')} ${count.directorApproverName}` : ''}
+              {count.managerApproverName ? ` · ${t('Manager')} ${count.managerApproverName}` : ''}
+              {' · '}{saveState === 'saving' ? t('Saving…') : saveState === 'error' ? t('Not saved') : t('Saved')}
+            </div>
+          </div>
+          <div className="stock-count-actions">
+            {count.status === 'paused' && (
+              <button className="btn" type="button" disabled={!!busy} onClick={() => runAction('resume', () => stockCountsApi.resumeStockCount(count._id))}>{t('Continue')}</button>
+            )}
+            {count.status === 'draft' && (
+              <button className="btn" type="button" disabled={!!busy} onClick={() => runAction('pause', () => stockCountsApi.pauseStockCount(count._id))}>{t('Pause')}</button>
+            )}
+            <button className="btn" type="button" onClick={exportCsv}>{t('Export')}</button>
+            {['draft', 'paused'].includes(count.status) && (
+              <button className="btn btn-primary" type="button" disabled={!!busy} onClick={() => runAction('submit', () => stockCountsApi.submitStockCount(count._id, { allowPending: pendingSubmit }))}>
+                {pendingSubmit ? t('Submit counted lines') : t('Submit for Approval')}
+              </button>
+            )}
+            {['pending_approval', 'pending_director'].includes(count.status) && canDirectorApprove && (
+              <>
+                <button className="btn" type="button" disabled={!!busy} onClick={() => runAction('reject', () => stockCountsApi.rejectStockCount(count._id))}>{t('Reject')}</button>
+                <button className="btn btn-primary" type="button" disabled={!!busy} onClick={() => runAction('approve', () => stockCountsApi.approveStockCount(count._id))}>{t('Director Approve')}</button>
+              </>
+            )}
+            {count.status === 'pending_manager' && canFinishManager && (
+              <>
+                <button className="btn" type="button" disabled={!!busy} onClick={() => runAction('reject', () => stockCountsApi.rejectStockCount(count._id))}>{t('Reject')}</button>
+                <button className="btn btn-primary" type="button" disabled={!!busy} onClick={() => runAction('approve', () => stockCountsApi.approveStockCount(count._id))}>{t('Manager Approve')}</button>
+              </>
+            )}
+          </div>
+        </div>
+        {error && <div className="stock-count-banner error">{error}</div>}
+        <div className="stock-count-banner info">
+          {t('Sales and receipts continue while you count. Expected = Opening + Received − Sold + Other. Submit sends the count to the director, then a different manager. Stock updates only after the manager approves, and that difference is written into inventory history. Serialized phones are recorded only, so IMEIs are not created or removed.')}
+        </div>
+        <div className="stock-count-cards">
+          {[
+            ['all', cards.products, 'Products', 'neutral'],
+            ['counted', cards.counted, 'Counted', 'blue'],
+            ['matched', cards.matched, 'Matched', 'green'],
+            ['shortage', cards.shortages, 'Shortages', 'red'],
+            ['overage', cards.overages, 'Overages', 'purple'],
+            ['pending', cards.pending, 'Pending', 'amber']
+          ].map(([key, value, label, tone]) => (
+            <button key={key} type="button" className={`stock-count-card tone-${tone} ${filter === key ? 'active' : ''}`} onClick={() => { setFilter(key); setPage(1); }}>
+              <span className="stock-count-card-value">{value}</span>
+              <span>{t(label)}</span>
+            </button>
+          ))}
+          <div className="stock-count-card tone-variance">
+            <span className="stock-count-card-value">{currency} {cards.variance.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
+            <span>{t('Net variance')}</span>
+          </div>
+        </div>
+        <div className="stock-count-toolbar">
+          <div className="stock-count-tabs">
+            {[
+              ['all', 'All Products', cards.products],
+              ['shortage', 'Shortages', cards.shortages],
+              ['overage', 'Overages', cards.overages],
+              ['pending', 'Pending', cards.pending]
+            ].map(([key, label, value]) => (
+              <button key={key} type="button" className={filter === key ? 'active' : ''} onClick={() => { setFilter(key); setPage(1); }}>
+                {t(label)} ({value})
+              </button>
+            ))}
+          </div>
+          <input value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} placeholder={t('Search product (name or SKU)')} />
+        </div>
+        <div className="stock-count-table-wrap">
+          <table className="stock-count-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>{t('Product')}</th>
+                <th>{t('Category')}</th>
+                <th>{t('Expiry')}</th>
+                <th>{t('Opening')}</th>
+                <th>{t('Received')}</th>
+                <th>{t('Sold')}</th>
+                <th>{t('Other')}</th>
+                <th>{t('Expected')}</th>
+                <th>{t('Actual')}</th>
+                <th>{t('Difference')}</th>
+                <th>{t('Status')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visible.map((line, index) => {
+                const status = lineStatus(line, draft[line.lineKey]);
+                const diff = differenceOf(line, draft[line.lineKey]);
+                const actualValue = draft[line.lineKey] !== undefined ? draft[line.lineKey] : (line.actualQty ?? '');
+                return (
+                  <tr key={line.lineKey}>
+                    <td>{(safePage - 1) * pageSize + index + 1}</td>
+                    <td>
+                      <div className="stock-count-product">{line.name}</div>
+                      <div className="stock-count-sku">{line.sku}{line.trackType === 'serialized' ? ' · IMEI' : ''}{line.batchNumber ? ` · ${line.batchNumber}` : ''}</div>
+                    </td>
+                    <td>{line.category || '—'}</td>
+                    <td>{line.expiryDate ? formatDay(line.expiryDate) : '—'}</td>
+                    <td>{line.openingQty}</td>
+                    <td>{line.receivedQty}</td>
+                    <td>{line.soldQty}</td>
+                    <td>{line.otherQty || 0}</td>
+                    <td>{line.expectedQty}</td>
+                    <td>
+                      <input
+                        className="stock-count-actual"
+                        inputMode="decimal"
+                        disabled={!editable}
+                        value={actualValue}
+                        onChange={(event) => updateActual(line.lineKey, event.target.value)}
+                      />
+                    </td>
+                    <td className={diff == null ? '' : diff < 0 ? 'diff-down' : diff > 0 ? 'diff-up' : ''}>{diff == null ? '—' : (diff > 0 ? `+${diff}` : diff)}</td>
+                    <td><span className={`stock-count-status ${status}`}>{t(status === 'pending' ? 'Pending' : status === 'matched' ? 'Matched' : status === 'shortage' ? 'Shortage' : 'Overage')}</span></td>
+                  </tr>
+                );
+              })}
+              {visible.length === 0 && (
+                <tr><td colSpan={12} className="stock-count-empty">{loading ? t('Loading…') : t('No products in this view')}</td></tr>
+              )}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colSpan={4}>{t('Page totals')}</td>
+                <td>{totals.opening}</td>
+                <td>{totals.received}</td>
+                <td>{totals.sold}</td>
+                <td>{totals.other}</td>
+                <td>{totals.expected}</td>
+                <td>{totals.actual}</td>
+                <td className={totals.diff < 0 ? 'diff-down' : totals.diff > 0 ? 'diff-up' : ''}>{totals.diff}</td>
+                <td />
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        <div className="stock-count-pager">
+          <label>
+            {t('Show')}
+            <select value={pageSize} onChange={(event) => { setPageSize(Number(event.target.value)); setPage(1); }}>
+              {PAGE_SIZES.map((size) => <option key={size} value={size}>{size}</option>)}
+            </select>
+          </label>
+          <span>{t('of')} {filtered.length}</span>
+          <button className="btn" type="button" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>{t('Previous')}</button>
+          <span>{safePage} / {pageCount}</span>
+          <button className="btn" type="button" disabled={safePage >= pageCount} onClick={() => setPage(safePage + 1)}>{t('Next')}</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="stock-count-page">
+      <div className="stock-count-title-row">
+        <h2>{t('Stock Count')}</h2>
+      </div>
+      <p className="stock-count-sub">{t('Count a branch without stopping sales. The book quantity keeps moving, and approval posts the difference.')}</p>
+      {error && <div className="stock-count-banner error">{error}</div>}
+      {notice && <div className="stock-count-banner info">{notice}</div>}
+      <div className="stock-count-choices">
+        <button type="button" className={`stock-count-choice ${view !== 'history' ? 'active' : ''}`} onClick={() => setView('home')}>
+          <strong>{t('New Stock Count')}</strong>
+          <span>{t('Start a physical count for one branch. You can pause and continue later.')}</span>
+        </button>
+        <button type="button" className={`stock-count-choice ${view === 'history' ? 'active' : ''}`} onClick={() => setView('history')}>
+          <strong>{t('Stock Count History')}</strong>
+          <span>{t('Approved and submitted counts, with who counted, who approved, and the result.')}</span>
+        </button>
+      </div>
+      {view !== 'history' && (
+        <div className="stock-count-start">
+          <label>
+            {t('Branch')}
+            <select value={branchId} onChange={(event) => setBranchId(event.target.value)}>
+              <option value="">{t('Select branch')}</option>
+              {branches.map((branch) => (
+                <option key={branch.id} value={branch.id}>{branch.name} · {inventoryLabel(branch.branchType)}</option>
+              ))}
+            </select>
+          </label>
+          <button className="btn btn-primary" type="button" disabled={!branchId || busy === 'start'} onClick={startCount}>
+            {busy === 'start' ? t('Starting…') : t('Start count')}
+          </button>
+        </div>
+      )}
+      {view !== 'history' && openRows.length > 0 && (
+        <div className="stock-count-list">
+          <h3>{t('Continue a count')}</h3>
+          {openRows.map((row) => (
+            <button key={row._id} type="button" className="stock-count-history-row" onClick={() => openCount(row._id)}>
+              <div>
+                <strong>{row.number}</strong>
+                <span>{row.branchName} · {inventoryLabel(row.inventoryType)} · {formatWhen(row.startedAt)}</span>
+              </div>
+              <span className={`stock-count-pill status-${row.status}`}>{t(statusLabel(row.status))}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {view === 'history' && (
+        <div className="stock-count-list">
+          {historyRows.length === 0 && <div className="stock-count-empty">{t('No submitted stock counts yet')}</div>}
+          {historyRows.map((row) => (
+            <button key={row._id} type="button" className="stock-count-history-row" onClick={() => openCount(row._id)}>
+              <div>
+                <strong>{row.number}</strong>
+                <span>
+                  {formatWhen(row.approvedAt || row.submittedAt || row.startedAt)} · {row.branchName} · {inventoryLabel(row.inventoryType)}
+                  {' · '}{t('Counted by')} {row.initiatorName || '—'}
+                  {row.directorApproverName ? ` · ${t('Director')} ${row.directorApproverName}` : ''}
+                  {row.managerApproverName ? ` · ${t('Manager')} ${row.managerApproverName}` : ''}
+                </span>
+                <span>
+                  {t('Matched')} {row.summary?.matched || 0} · {t('Shortages')} {row.summary?.shortages || 0} · {t('Overages')} {row.summary?.overages || 0}
+                </span>
+              </div>
+              <span className={`stock-count-pill status-${row.status}`}>{t(statusLabel(row.status))}</span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

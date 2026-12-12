@@ -60,10 +60,16 @@ export const TENANT_GRANT_CATALOG = [
   { key: 'approve_discount_sales', label: 'Discount Approver' },
   { key: 'approve_retail_director', label: 'Director Retail Approval' },
   { key: 'approve_retail_manager', label: 'Manager Retail Approval' },
+  { key: 'approve_retail_stock_count_director', label: 'Director Retail Stock Count' },
+  { key: 'approve_retail_stock_count_manager', label: 'Manager Retail Stock Count' },
   { key: 'approve_distribution_director', label: 'Director Distribution Approval' },
   { key: 'approve_distribution_manager', label: 'Manager Distribution Approval' },
+  { key: 'approve_distribution_stock_count_director', label: 'Director Distribution Stock Count' },
+  { key: 'approve_distribution_stock_count_manager', label: 'Manager Distribution Stock Count' },
   { key: 'approve_warehouse_director', label: 'Director Warehouse Approval' },
   { key: 'approve_warehouse_manager', label: 'Manager Warehouse Approval' },
+  { key: 'approve_warehouse_stock_count_director', label: 'Director Warehouse Stock Count' },
+  { key: 'approve_warehouse_stock_count_manager', label: 'Manager Warehouse Stock Count' },
   { key: 'view_refunds', label: 'Open Retail Refunds' },
   { key: 'add_refunds', label: 'Create Retail Refund Requests' },
   { key: 'view_distribution_refunds', label: 'Open Distribution Refunds' },
@@ -402,7 +408,7 @@ export const TENANT_FEATURE_CATALOG = [
       group = 'Permissions / Pricing & Visibility';
     } else if (['view_chat', 'send_chat_messages', 'view_pt_ai'].includes(item.key)) {
       group = 'Permissions / Communication';
-    } else if (['view_wholesale_pos', 'view_warehouse_pos', 'view_purchases', 'add_purchases', 'add_wholesale_purchases', 'add_warehouse_purchases', 'edit_purchases', 'approve_purchases', 'view_transfers', 'add_transfers', 'add_wholesale_transfers', 'add_warehouse_transfers', 'edit_transfers', 'approve_transfers', 'view_adjustments', 'add_adjustments', 'add_wholesale_adjustments', 'add_warehouse_adjustments', 'edit_adjustments', 'approve_adjustments', 'view_credit_control', 'approve_credit_director', 'approve_credit_manager', 'view_credit_repayment_approvals', 'view_approvals', 'approve_discount_sales', 'approve_distribution_director', 'approve_distribution_manager', 'approve_warehouse_director', 'approve_warehouse_manager', 'view_wholesale_invoices', 'view_warehouse_invoices', 'view_warehouse_refunds', 'add_warehouse_refunds', 'view_warehouse_approvals'].includes(item.key)) {
+    } else if (['view_wholesale_pos', 'view_warehouse_pos', 'view_purchases', 'add_purchases', 'add_wholesale_purchases', 'add_warehouse_purchases', 'edit_purchases', 'approve_purchases', 'view_transfers', 'add_transfers', 'add_wholesale_transfers', 'add_warehouse_transfers', 'edit_transfers', 'approve_transfers', 'view_adjustments', 'add_adjustments', 'add_wholesale_adjustments', 'add_warehouse_adjustments', 'edit_adjustments', 'approve_adjustments', 'view_credit_control', 'approve_credit_director', 'approve_credit_manager', 'view_credit_repayment_approvals', 'view_approvals', 'approve_discount_sales', 'approve_distribution_director', 'approve_distribution_manager', 'approve_distribution_stock_count_director', 'approve_distribution_stock_count_manager', 'approve_warehouse_director', 'approve_warehouse_manager', 'approve_warehouse_stock_count_director', 'approve_warehouse_stock_count_manager', 'view_wholesale_invoices', 'view_warehouse_invoices', 'view_warehouse_refunds', 'add_warehouse_refunds', 'view_warehouse_approvals'].includes(item.key)) {
       group = 'Permissions / Distribution Actions';
     } else if (['view_users', 'view_config', 'view_audit', 'view_super_bin', 'view_stock_records', 'view_inventory_consistency', 'view_cashdrawer', 'view_imei_conflicts', 'export_tenant_data', 'import_tenant_data'].includes(item.key)) {
       group = 'Permissions / Admin Actions';
