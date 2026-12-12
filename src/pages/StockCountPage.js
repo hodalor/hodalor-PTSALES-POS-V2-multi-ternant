@@ -133,17 +133,15 @@ export default function StockCountPage() {
   const sameAsDirector = String(auth?.user?.name || '').trim().toLowerCase() === String(count?.directorApproverName || '').trim().toLowerCase();
   const canFinishManager = canManagerApprove && (!sameAsDirector || ['admin', 'superadmin'].includes(role));
   const countableBranches = useMemo(() => {
-    const assigned = auth?.user?.assignedBranches;
-    const allBranches = assigned === 'all' || ((assigned == null || assigned === '') && ['admin', 'superadmin'].includes(role));
-    const allowed = new Set();
-    if (!allBranches) {
-      if (auth?.user?.branchId) allowed.add(String(auth.user.branchId));
-      (Array.isArray(assigned) ? assigned : (assigned ? [assigned] : [])).forEach((id) => {
-        if (id) allowed.add(String(id));
-      });
-    }
+    const assigned = auth?.user?.assignedBranches || 'all';
+    const seesEveryBranch = role === 'superadmin' || role === 'admin' || assigned === 'all';
+    const allowed = new Set(
+      (Array.isArray(assigned) ? assigned : [assigned]).map((id) => String(id || '')).filter(Boolean)
+    );
+    if (auth?.user?.branchId) allowed.add(String(auth.user.branchId));
     return branches.filter((branch) => {
-      if (!allBranches && !allowed.has(String(branch.id))) return false;
+      if (!seesEveryBranch && !allowed.has(String(branch.id))) return false;
+      if (role === 'superadmin' || role === 'admin') return true;
       const type = branch.branchType === 'warehouse' ? 'warehouse' : branch.branchType === 'wholesale' ? 'wholesale' : 'retail';
       return grants.includes(VIEW_GRANT[type]);
     });
