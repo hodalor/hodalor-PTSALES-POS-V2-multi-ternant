@@ -10,10 +10,10 @@ export const TENANT_GRANT_KEYS = [
   'add_customers', 'edit_customers', 'set_customer_credit_limit', 'view_credit_control', 'approve_credit_director',
   'approve_credit_manager', 'view_credit_repayment_approvals', 'view_approvals', 'approve_discount_sales',
   'approve_retail_director', 'approve_retail_manager',
-  'approve_retail_stock_count_director', 'approve_retail_stock_count_manager',
+  'view_retail_stock_count', 'approve_retail_stock_count_director', 'approve_retail_stock_count_manager',
   'approve_distribution_director', 'approve_distribution_manager', 'approve_warehouse_director', 'approve_warehouse_manager',
-  'approve_distribution_stock_count_director', 'approve_distribution_stock_count_manager',
-  'approve_warehouse_stock_count_director', 'approve_warehouse_stock_count_manager',
+  'view_distribution_stock_count', 'approve_distribution_stock_count_director', 'approve_distribution_stock_count_manager',
+  'view_warehouse_stock_count', 'approve_warehouse_stock_count_director', 'approve_warehouse_stock_count_manager',
   'view_refunds', 'add_refunds', 'view_distribution_refunds', 'add_distribution_refunds', 'view_warehouse_refunds', 'add_warehouse_refunds',
   'approve_refunds', 'view_expenses', 'add_expenses', 'approve_expenses', 'view_reports', 'view_revenue', 'view_profit', 'view_financials',
   'view_stock_records', 'view_inventory_consistency', 'view_wholesale_invoices', 'view_warehouse_invoices',
@@ -210,10 +210,26 @@ export function featureFlagsFromEnabled(enabledList) {
   ALL_FEATURES.forEach((key) => {
     if (!enabled.has(key)) flags[key] = false;
   });
+  if (enabled.has('modules.inventory')) {
+    [
+      'grants.view_retail_stock_count', 'grants.approve_retail_stock_count_director', 'grants.approve_retail_stock_count_manager',
+      'grants.view_distribution_stock_count', 'grants.approve_distribution_stock_count_director', 'grants.approve_distribution_stock_count_manager',
+      'grants.view_warehouse_stock_count', 'grants.approve_warehouse_stock_count_director', 'grants.approve_warehouse_stock_count_manager'
+    ].forEach((key) => { delete flags[key]; });
+  }
   return flags;
 }
 
+const STOCK_COUNT_GRANT_FEATURES = [
+  'grants.view_retail_stock_count', 'grants.approve_retail_stock_count_director', 'grants.approve_retail_stock_count_manager',
+  'grants.view_distribution_stock_count', 'grants.approve_distribution_stock_count_director', 'grants.approve_distribution_stock_count_manager',
+  'grants.view_warehouse_stock_count', 'grants.approve_warehouse_stock_count_director', 'grants.approve_warehouse_stock_count_manager'
+];
+
 export function filterGrantsByFeatureFlags(grants, flags) {
-  const featureFlags = flags || {};
+  const featureFlags = { ...(flags || {}) };
+  if (featureFlags['modules.inventory'] !== false) {
+    STOCK_COUNT_GRANT_FEATURES.forEach((key) => { delete featureFlags[key]; });
+  }
   return (Array.isArray(grants) ? grants : []).filter((grant) => featureFlags[`grants.${String(grant)}`] !== false);
 }

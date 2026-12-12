@@ -10,7 +10,9 @@ import WholesaleOperation from '../models/WholesaleOperation.js';
 import StockCount from '../models/StockCount.js';
 import Audit from '../models/Audit.js';
 import ServerLog from '../models/ServerLog.js';
+import Settings from '../models/Settings.js';
 import { requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
+import { filterGrantsByFeatureFlags } from '../config/tenantAccess.js';
 import { getMapQty, getStockTarget, markInventoryModified, setMapQty } from '../utils/inventory.js';
 import { normalizeInventoryType, normalizeTrackType } from '../utils/productUnits.js';
 import { canCompleteManagerStageAsActor } from '../utils/approvalWorkflow.js';
@@ -19,15 +21,20 @@ import { safeErrorMessage, safeErrorStatus } from '../utils/safeError.js';
 const r = Router();
 r.use(requireAuth);
 
-const COUNT_ROLES = ['Admin', 'Manager', 'Inventory Staff', 'SuperAdmin', 'Director'];
 const APPROVE_ROLES = ['Admin', 'Manager', 'SuperAdmin', 'Director'];
 const OPEN_STATUSES = ['draft', 'paused', 'pending_approval', 'pending_director', 'pending_manager'];
 const DIRECTOR_STATUSES = ['pending_approval', 'pending_director'];
+const STOCK_COUNT_VIEW_GRANTS = {
+  retail: 'view_retail_stock_count',
+  wholesale: 'view_distribution_stock_count',
+  warehouse: 'view_warehouse_stock_count'
+};
 const STOCK_COUNT_APPROVAL_GRANTS = [
   'approve_retail_director', 'approve_retail_manager', 'approve_retail_stock_count_director', 'approve_retail_stock_count_manager', 'approve_adjustments',
   'approve_distribution_director', 'approve_distribution_manager', 'approve_distribution_stock_count_director', 'approve_distribution_stock_count_manager',
   'approve_warehouse_director', 'approve_warehouse_manager', 'approve_warehouse_stock_count_director', 'approve_warehouse_stock_count_manager'
 ];
+const STOCK_COUNT_ACCESS_GRANTS = [...Object.values(STOCK_COUNT_VIEW_GRANTS), ...STOCK_COUNT_APPROVAL_GRANTS];
 
 function userGrants(user) {
   return Array.isArray(user?.grants) ? user.grants : [];
@@ -68,6 +75,85 @@ function canManagerApproveCount(user, inventoryType) {
   const role = String(user?.role || '').toLowerCase();
   if (['admin', 'superadmin', 'manager'].includes(role)) return true;
   return hasGrant(user, approvalArea(inventoryType).manager);
+}
+
+function isMasterUser(user) {
+  return String(user?.role || '').toLowerCase() === 'superadmin' && String(user?.tenantId || '').toLowerCase() === 'master';
+}
+
+function accessibleBranchIds(user) {
+  if (isMasterUser(user)) return 'all';
+  const assigned = user?.assignedBranches;
+  if (assigned === 'all') return 'all';
+  const role = String(user?.role || '').toLowerCase();
+  if ((assigned == null || assigned === '') && (role === 'admin' || role === 'superadmin')) return 'all';
+  const ids = new Set();
+  if (user?.branchId) ids.add(String(user.branchId));
+  (Array.isArray(assigned) ? assigned : (assigned ? [assigned] : [])).forEach((id) => {
+    if (id) ids.add(String(id));
+  });
+  return Array.from(ids);
+}
+
+function branchAllowed(user, branchId) {
+  const allowed = accessibleBranchIds(user);
+  return allowed === 'all' || allowed.includes(String(branchId || ''));
+}
+
+async function grantsOf(req) {
+  const grants = new Set(userGrants(req.user));
+  try {
+    const doc = await Settings.findOne({ key: 'default' }).lean();
+    const extra = filterGrantsByFeatureFlags(doc?.data?.userGrants?.[req.user?.name] || [], doc?.data?.featureFlags || {});
+    extra.forEach((grant) => grants.add(grant));
+  } catch {}
+  return grants;
+}
+
+function canCountType(grants, inventoryType) {
+  const key = STOCK_COUNT_VIEW_GRANTS[normalizeInventoryType(inventoryType)];
+  return grants.has(key);
+}
+
+function canReadCount(user, grants, count) {
+  if (isMasterUser(user)) return true;
+  if (!branchAllowed(user, count.branchId)) return false;
+  const type = normalizeInventoryType(count.inventoryType);
+  return canCountType(grants, type) || canDirectorApproveCount(user, type) || canManagerApproveCount(user, type);
+}
+
+function canWriteCount(user, grants, count) {
+  if (isMasterUser(user)) return true;
+  return branchAllowed(user, count.branchId) && canCountType(grants, normalizeInventoryType(count.inventoryType));
+}
+
+function deny(res, message) {
+  return res.status(403).json({ error: message });
+}
+
+function touchParticipant(count, user, action) {
+  const userId = String(user?.id || user?._id || '');
+  const name = actorName(user);
+  const role = String(user?.role || '');
+  const now = new Date();
+  const list = (count.participants || []).map((row) => (row.toObject ? row.toObject() : { ...row }));
+  const index = list.findIndex((row) => (userId && row.userId === userId) || String(row.name || '').toLowerCase() === name.toLowerCase());
+  if (index < 0) {
+    list.push({ userId, name, role, actions: [action], firstSeenAt: now, lastSeenAt: now });
+  } else {
+    const actions = new Set(Array.isArray(list[index].actions) ? list[index].actions : []);
+    actions.add(action);
+    list[index] = {
+      ...list[index],
+      userId: list[index].userId || userId,
+      name,
+      role,
+      actions: Array.from(actions),
+      lastSeenAt: now
+    };
+  }
+  count.participants = list;
+  count.markModified('participants');
 }
 
 function productLookupQuery(productId) {
@@ -330,7 +416,8 @@ function summary(lines) {
   let overages = 0;
   let pending = 0;
   let counted = 0;
-  let varianceValue = 0;
+  let shortageValue = 0;
+  let overageValue = 0;
   rows.forEach((line) => {
     if (line.actualQty == null || line.actualQty === '') {
       pending += 1;
@@ -338,10 +425,14 @@ function summary(lines) {
     }
     counted += 1;
     const diff = roundQty(num(line.actualQty) - num(line.expectedQty));
-    varianceValue += diff * num(line.costPrice);
-    if (diff < 0) shortages += 1;
-    else if (diff > 0) overages += 1;
-    else matched += 1;
+    const amount = Math.round(Math.abs(diff) * num(line.costPrice) * 100) / 100;
+    if (diff < 0) {
+      shortages += 1;
+      shortageValue += amount;
+    } else if (diff > 0) {
+      overages += 1;
+      overageValue += amount;
+    } else matched += 1;
   });
   return {
     products: rows.length,
@@ -350,7 +441,8 @@ function summary(lines) {
     shortages,
     overages,
     pending,
-    varianceValue
+    shortageValue: Math.round(shortageValue * 100) / 100,
+    overageValue: Math.round(overageValue * 100) / 100
   };
 }
 
@@ -367,31 +459,41 @@ async function nextNumber() {
   return `${prefix}${String(seq).padStart(3, '0')}`;
 }
 
-r.get('/', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (req, res) => {
+r.get('/', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
   const query = {};
   if (req.query.status) query.status = String(req.query.status);
   if (req.query.branchId) query.branchId = String(req.query.branchId);
+  const grants = await grantsOf(req);
   const rows = await StockCount.find(query).sort({ createdAt: -1 }).limit(200);
-  res.json(rows.map((row) => {
+  res.json(rows.filter((row) => canReadCount(req.user, grants, row)).map((row) => {
     const full = present(row);
     const { lines, ...rest } = full;
     return { ...rest, lineCount: Array.isArray(lines) ? lines.length : 0 };
   }));
 });
 
-r.get('/:id', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (req, res) => {
+r.get('/:id', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
   const count = await StockCount.findById(req.params.id);
   if (!count) return res.status(404).json({ error: 'Stock count not found' });
+  const grants = await grantsOf(req);
+  if (!canReadCount(req.user, grants, count)) return deny(res, 'This stock count is outside your assigned branches');
   await refreshOpenCount(count);
   res.json(present(count));
 });
 
-r.post('/', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (req, res) => {
+r.post('/', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
   try {
     const branchId = String(req.body?.branchId || '').trim();
     if (!branchId) return res.status(400).json({ error: 'Choose a branch' });
     const branch = await Branch.findOne({ id: branchId }).lean();
     const inventoryType = normalizeInventoryType(req.body?.inventoryType || branch?.branchType || 'retail');
+    const grants = await grantsOf(req);
+    if (!isMasterUser(req.user) && !branchAllowed(req.user, branchId)) {
+      return deny(res, 'You can only count branches assigned to you');
+    }
+    if (!isMasterUser(req.user) && !canCountType(grants, inventoryType)) {
+      return deny(res, 'You can only count the department assigned to you');
+    }
     const existing = await StockCount.findOne({
       branchId,
       inventoryType,
@@ -413,22 +515,29 @@ r.post('/', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (req, res) =
       initiatorId: String(req.user?.id || req.user?._id || ''),
       initiatorName: actorName(req.user),
       initiatorRole: String(req.user?.role || ''),
+      participants: [],
       lines
     });
+    touchParticipant(count, req.user, 'started');
+    await count.save();
     res.status(201).json(present(count));
   } catch (error) {
     res.status(safeErrorStatus(error)).json({ error: safeErrorMessage(error, 'Could not start stock count') });
   }
 });
 
-r.patch('/:id/lines', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (req, res) => {
+r.patch('/:id/lines', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
   const count = await StockCount.findById(req.params.id);
   if (!count) return res.status(404).json({ error: 'Stock count not found' });
+  const grants = await grantsOf(req);
+  if (!canWriteCount(req.user, grants, count)) return deny(res, 'You can only count branches and departments assigned to you');
   if (!['draft', 'paused'].includes(count.status)) {
     return res.status(400).json({ error: 'This count is locked. Only a draft or paused count can be edited.' });
   }
   const updates = Array.isArray(req.body?.lines) ? req.body.lines : [];
   const byKey = new Map(updates.map((line) => [String(line.lineKey || lineKey(line.productId, line.variantId)), line]));
+  const userId = String(req.user?.id || req.user?._id || '');
+  const userName = actorName(req.user);
   count.lines = (count.lines || []).map((line) => {
     const update = byKey.get(line.lineKey);
     if (!update || !Object.prototype.hasOwnProperty.call(update, 'actualQty')) return line;
@@ -437,37 +546,48 @@ r.patch('/:id/lines', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (r
     return {
       ...(line.toObject?.() || line),
       actualQty,
-      countedAt: actualQty == null ? null : new Date()
+      countedAt: actualQty == null ? null : new Date(),
+      countedById: actualQty == null ? '' : userId,
+      countedByName: actualQty == null ? '' : userName
     };
   });
   if (count.status === 'paused') count.status = 'draft';
+  touchParticipant(count, req.user, 'counted');
   count.markModified('lines');
   await count.save();
   res.json(present(count));
 });
 
-r.post('/:id/pause', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (req, res) => {
+r.post('/:id/pause', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
   const count = await StockCount.findById(req.params.id);
   if (!count) return res.status(404).json({ error: 'Stock count not found' });
+  const grants = await grantsOf(req);
+  if (!canWriteCount(req.user, grants, count)) return deny(res, 'You can only count branches and departments assigned to you');
   if (count.status !== 'draft') return res.status(400).json({ error: 'Only an open count can be paused' });
   count.status = 'paused';
   count.pausedAt = new Date();
+  touchParticipant(count, req.user, 'paused');
   await count.save();
   res.json(present(count));
 });
 
-r.post('/:id/resume', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (req, res) => {
+r.post('/:id/resume', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
   const count = await StockCount.findById(req.params.id);
   if (!count) return res.status(404).json({ error: 'Stock count not found' });
+  const grants = await grantsOf(req);
+  if (!canWriteCount(req.user, grants, count)) return deny(res, 'You can only count branches and departments assigned to you');
   if (count.status !== 'paused') return res.status(400).json({ error: 'Only a paused count can be resumed' });
   count.status = 'draft';
+  touchParticipant(count, req.user, 'resumed');
   await refreshOpenCount(count);
   res.json(present(count));
 });
 
-r.post('/:id/submit', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (req, res) => {
+r.post('/:id/submit', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
   const count = await StockCount.findById(req.params.id);
   if (!count) return res.status(404).json({ error: 'Stock count not found' });
+  const grants = await grantsOf(req);
+  if (!canWriteCount(req.user, grants, count)) return deny(res, 'You can only count branches and departments assigned to you');
   if (!['draft', 'paused'].includes(count.status)) return res.status(400).json({ error: 'This count was already submitted' });
   await refreshOpenCount(count);
   const pending = (count.lines || []).filter((line) => line.actualQty == null).length;
@@ -476,7 +596,11 @@ r.post('/:id/submit', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (r
   }
   count.status = 'pending_director';
   count.submittedAt = new Date();
+  count.submittedById = String(req.user?.id || req.user?._id || '');
+  count.submittedByName = actorName(req.user);
+  count.submittedByRole = String(req.user?.role || '');
   count.note = String(req.body?.note || count.note || '');
+  touchParticipant(count, req.user, 'submitted');
   await count.save();
   res.json(present(count));
 });
@@ -488,7 +612,9 @@ r.post('/:id/approve', requireRoleOrPerm(APPROVE_ROLES, STOCK_COUNT_APPROVAL_GRA
   if (![...DIRECTOR_STATUSES, 'pending_manager'].includes(status)) {
     return res.status(400).json({ error: 'Only a submitted count can be approved' });
   }
-  const remark = String(req.body?.remark || '');
+  if (!branchAllowed(req.user, count.branchId)) return deny(res, 'This stock count is outside your assigned branches');
+  const remark = String(req.body?.remark || '').trim();
+  if (!remark) return res.status(400).json({ error: 'A remark is required before this stock count can be approved' });
   if (DIRECTOR_STATUSES.includes(status)) {
     if (!canDirectorApproveCount(req.user, count.inventoryType)) {
       return res.status(403).json({ error: 'Director approval for this department is required' });
@@ -595,6 +721,7 @@ r.post('/:id/reject', requireRoleOrPerm(APPROVE_ROLES, STOCK_COUNT_APPROVAL_GRAN
   if (![...DIRECTOR_STATUSES, 'pending_manager'].includes(status)) {
     return res.status(400).json({ error: 'Only a submitted count can be rejected' });
   }
+  if (!branchAllowed(req.user, count.branchId)) return deny(res, 'This stock count is outside your assigned branches');
   const directorStage = DIRECTOR_STATUSES.includes(status);
   if (directorStage && !canDirectorApproveCount(req.user, count.inventoryType)) {
     return res.status(403).json({ error: 'Director approval for this department is required' });
@@ -602,11 +729,13 @@ r.post('/:id/reject', requireRoleOrPerm(APPROVE_ROLES, STOCK_COUNT_APPROVAL_GRAN
   if (!directorStage && !canManagerApproveCount(req.user, count.inventoryType)) {
     return res.status(403).json({ error: 'Manager approval for this department is required' });
   }
+  const remark = String(req.body?.remark || '').trim();
+  if (!remark) return res.status(400).json({ error: 'A remark is required before this stock count can be rejected' });
   count.status = 'rejected';
   count.rejectedAt = new Date();
   count.approverName = actorName(req.user);
   count.approverRole = String(req.user?.role || '');
-  count.rejectionRemark = String(req.body?.remark || '');
+  count.rejectionRemark = remark;
   await count.save();
   res.json(present(count));
 });

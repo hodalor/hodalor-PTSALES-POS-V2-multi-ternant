@@ -19,7 +19,18 @@ const StockCountLineSchema = new mongoose.Schema({
   expectedQty: { type: Number, default: 0 },
   actualQty: { type: Number, default: null },
   countedAt: { type: Date, default: null },
+  countedById: { type: String, default: '' },
+  countedByName: { type: String, default: '' },
   appliedDelta: { type: Number, default: 0 }
+}, { _id: false });
+
+const StockCountParticipantSchema = new mongoose.Schema({
+  userId: { type: String, default: '' },
+  name: { type: String, default: '' },
+  role: { type: String, default: '' },
+  actions: { type: [String], default: [] },
+  firstSeenAt: { type: Date, default: Date.now },
+  lastSeenAt: { type: Date, default: Date.now }
 }, { _id: false });
 
 const StockCountSchema = new mongoose.Schema({
@@ -43,6 +54,10 @@ const StockCountSchema = new mongoose.Schema({
   initiatorId: { type: String, default: '' },
   initiatorName: { type: String, default: '' },
   initiatorRole: { type: String, default: '' },
+  submittedById: { type: String, default: '' },
+  submittedByName: { type: String, default: '' },
+  submittedByRole: { type: String, default: '' },
+  participants: { type: [StockCountParticipantSchema], default: [] },
   directorApproverName: { type: String, default: '' },
   directorApproverRole: { type: String, default: '' },
   directorApprovalRemark: { type: String, default: '' },
