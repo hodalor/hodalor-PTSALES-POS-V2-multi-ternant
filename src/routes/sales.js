@@ -484,6 +484,7 @@ r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], 'add_sales'), async
     soldUnitIds: Array.isArray(it.soldUnitIds) ? it.soldUnitIds.map(String).filter(Boolean) : [],
     sku: it.sku || '',
     name: it.name || '',
+    brand: it.brand || '',
     spec: it.spec || '',
     requestedPrice: Number(it.price || 0),
     priceTier: allowedPriceTiers.has(String(it.priceTier || '').toLowerCase()) ? String(it.priceTier || '').toLowerCase() : defaultPriceTier
@@ -719,6 +720,7 @@ r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], 'add_sales'), async
         soldUnitIds: it.soldUnitIds,
         sku: it.sku || variant?.sku || p.sku || '',
         name: it.name || (variant?.label ? `${p.name} (${variant.label})` : p.name),
+        brand: it.brand || p.brand || '',
         spec: it.spec || '',
         priceTier: it.priceTier,
         price: itemPrice,
@@ -1272,7 +1274,7 @@ r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], 'add_sales'), async
         customerCode: sale.customerCode || '',
         customerId: sale.customerId || ''
       },
-      items: (sale.items || []).map(i => ({ name: i.name, spec: i.spec || '', qty: i.qty, rate: i.price, per: 'pcs' })),
+      items: (sale.items || []).map(i => ({ productId: i.productId || '', sku: i.sku || '', name: i.name, brand: i.brand || '', spec: i.spec || '', qty: i.qty, rate: i.price, per: 'pcs' })),
       subtotal: Number(sale.subtotal || 0),
       tax: Number(sale.tax || 0),
       total: Number(sale.total || 0),

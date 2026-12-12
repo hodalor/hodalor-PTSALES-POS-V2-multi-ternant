@@ -64,6 +64,38 @@ function getAccessibleBranchIds(user = {}) {
   return normalizeBranchIds([user?.branchId, ...(Array.isArray(assigned) ? assigned : [])]);
 }
 
+async function attachCustomerLabels(rows = [], idField = 'customer_id') {
+  const ids = Array.from(new Set(rows.map((row) => String(row?.[idField] || '')).filter(Boolean)));
+  const lookup = buildCustomerLookupQuery(ids);
+  const customers = lookup
+    ? await Customer.find(lookup).select('name businessName customerCode phone businessPhone clientId').lean()
+    : [];
+  const byKey = new Map();
+  customers.forEach((customer) => {
+    [customer._id, customer.clientId, customer.customerCode].forEach((key) => {
+      if (key) byKey.set(String(key), customer);
+    });
+  });
+  const missingSaleIds = rows
+    .filter((row) => row?.saleId && !byKey.get(String(row?.[idField] || '')) && mongoose.isValidObjectId(String(row.saleId)))
+    .map((row) => row.saleId);
+  const sales = missingSaleIds.length
+    ? await Sale.find({ _id: { $in: missingSaleIds } }).select('customerName customerCode customerPhone').lean()
+    : [];
+  const saleById = new Map(sales.map((sale) => [String(sale._id), sale]));
+  return rows.map((row) => {
+    const customer = byKey.get(String(row?.[idField] || ''));
+    const sale = saleById.get(String(row?.saleId || ''));
+    return {
+      ...row,
+      customerName: customer?.name || sale?.customerName || row.customerName || '',
+      customerBusinessName: customer?.businessName || row.customerBusinessName || '',
+      customerCode: customer?.customerCode || sale?.customerCode || row.customerCode || '',
+      customerPhone: customer?.phone || customer?.businessPhone || sale?.customerPhone || row.customerPhone || ''
+    };
+  });
+}
+
 function buildCustomerLookupQuery(customerIds = []) {
   const ids = Array.from(new Set((Array.isArray(customerIds) ? customerIds : []).map((item) => String(item || '').trim()).filter(Boolean)));
   const objectIds = ids.filter((id) => mongoose.isValidObjectId(id));
@@ -128,7 +160,7 @@ r.get('/sales', async (req, res) => {
   if (req.query.posType) query.posType = String(req.query.posType);
   if (req.query.creditPackageName) query.creditPackageName = String(req.query.creditPackageName);
   const rows = await CreditSale.find(query).sort({ createdAt: -1 }).limit(500).lean();
-  res.json(rows);
+  res.json(await attachCustomerLabels(rows, 'customer_id'));
 });
 
 r.get('/repayments', async (req, res) => {
@@ -150,7 +182,7 @@ r.get('/repayments', async (req, res) => {
     query.creditSaleId = { $in: saleIds };
   }
   const rows = await CreditRepayment.find(query).sort({ createdAt: -1 }).limit(500).lean();
-  res.json(rows);
+  res.json(await attachCustomerLabels(rows, 'customerId'));
 });
 
 r.get('/customers/:id/summary', async (req, res) => {
@@ -194,7 +226,7 @@ r.get('/customers/:id/summary', async (req, res) => {
 r.get('/customers', async (req, res) => {
   const accessibleBranchIds = getAccessibleBranchIds(req.user);
   if (accessibleBranchIds === 'all') {
-    const customers = await Customer.find().sort({ name: 1 }).limit(500).lean();
+    const customers = await Customer.find().sort({ name: 1 }).lean();
     return res.json(customers);
   }
   const creditSales = await CreditSale.find({ branchId: { $in: accessibleBranchIds } }).sort({ createdAt: -1 }).lean();
