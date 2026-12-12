@@ -500,7 +500,7 @@ function InvoicesPage({ mode = 'retail' }) {
           }
         }
       }
-      const html = buildInvoiceA4Html({ settings, invoice: savedServer || inv });
+      const html = buildInvoiceA4Html({ settings, invoice: savedServer || inv, products });
       printInvoiceA4(html);
       resetInvoiceForm();
     } catch (e) {
@@ -831,7 +831,7 @@ function InvoicesPage({ mode = 'retail' }) {
                       <button
                         className="btn"
                         onClick={() => {
-                          const html = buildInvoiceA4Html({ settings, invoice: inv });
+                          const html = buildInvoiceA4Html({ settings, invoice: inv, products });
                           printInvoiceA4(html);
                         }}
                       >

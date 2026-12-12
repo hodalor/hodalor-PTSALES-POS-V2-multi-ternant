@@ -559,7 +559,10 @@ function SalesPage() {
         customerId: sale?.customerId || ''
       },
       items: (sale?.items || []).map((item) => ({
+        productId: item?.productId || '',
+        sku: item?.sku || '',
         name: item?.name,
+        brand: item?.brand || '',
         spec: item?.spec,
         qty: item?.qty,
         rate: item?.price,
@@ -597,11 +600,11 @@ function SalesPage() {
       return;
     }
     if (getReprintModeForSale(sale) === 'invoice') {
-      const html = buildInvoiceA4Html({ settings, invoice: buildInvoiceForSale(sale) });
+      const html = buildInvoiceA4Html({ settings, invoice: buildInvoiceForSale(sale), products });
       printInvoiceA4(html);
       return;
     }
-    const html = buildBrandedReceiptHtml({ settings, sale: { ...sale, branchName: branchLabel(sale) } });
+    const html = buildBrandedReceiptHtml({ settings, sale: { ...sale, branchName: branchLabel(sale) }, products });
     printReceiptHtml(html);
   }
 

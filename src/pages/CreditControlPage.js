@@ -182,22 +182,33 @@ function CreditControlPage({ initialSection = 'clients', clientFilter = 'all', t
 
   const customerMap = useMemo(() => {
     const map = new Map();
-    customers.forEach(row => map.set(String(row._id || row.id), row));
+    customers.forEach((row) => {
+      [row?._id, row?.id, row?.clientId, row?.customerCode].forEach((key) => {
+        if (key) map.set(String(key), row);
+      });
+    });
     return map;
   }, [customers]);
   const branchNameById = useMemo(() => new Map((Array.isArray(branches) ? branches : []).map((row) => [String(row.id || ''), row.name || row.code || row.id || ''])), [branches]);
-  const getCustomerDetails = useCallback((customerId) => {
+  const getCustomerDetails = useCallback((customerId, record = {}) => {
     const row = customerMap.get(String(customerId || ''));
+    const readable = (value) => {
+      const text = String(value || '').trim();
+      if (!text || /^[a-f0-9]{24}$/i.test(text)) return '';
+      return text;
+    };
+    const name = readable(row?.name) || readable(record?.customerName) || readable(record?.name);
+    const customerCode = readable(row?.customerCode) || readable(record?.customerCode);
     return {
-      name: row?.name || customerId || '—',
-      businessName: row?.businessName || '—',
-      phone: row?.phone || row?.businessPhone || '',
-      customerCode: row?.customerCode || '',
+      name: name || customerCode || 'Unknown customer',
+      businessName: readable(row?.businessName) || readable(record?.customerBusinessName) || '—',
+      phone: row?.phone || row?.businessPhone || record?.customerPhone || '',
+      customerCode,
       idCardNumber: row?.idCardNumber || ''
     };
   }, [customerMap]);
-  const getCustomerSearchText = useCallback((customerId) => {
-    const details = getCustomerDetails(customerId);
+  const getCustomerSearchText = useCallback((customerId, record = {}) => {
+    const details = getCustomerDetails(customerId, record);
     return [
       details.name,
       details.businessName,
@@ -351,7 +362,7 @@ function CreditControlPage({ initialSection = 'clients', clientFilter = 'all', t
           ? 'warehouse credit sale warehouse'
           : 'retail credit';
       return [
-        getCustomerSearchText(row.customer_id),
+        getCustomerSearchText(row.customer_id, row),
         itemText,
         sourceText,
         row.status,
@@ -364,7 +375,7 @@ function CreditControlPage({ initialSection = 'clients', clientFilter = 'all', t
     const baseRows = sortByLatest(shownRepayments, (row) => row?.createdAt || row?.created_at || row?.paymentDate || row?.date);
     if (!q) return baseRows;
     return baseRows.filter((row) => [
-      getCustomerSearchText(row.customerId),
+      getCustomerSearchText(row.customerId, row),
       row.status,
       row.remark,
       row.createdAt
@@ -922,8 +933,8 @@ function CreditControlPage({ initialSection = 'clients', clientFilter = 'all', t
             <tbody>
               {defaulterRows.map((row) => (
                 <tr key={`defaulter-${String(row._id || row.saleId || row.clientId || '')}`}>
-                  <td>{getCustomerDetails(row.customer_id).name}</td>
-                  <td>{getCustomerDetails(row.customer_id).businessName}</td>
+                  <td>{getCustomerDetails(row.customer_id, row).name}</td>
+                  <td>{getCustomerDetails(row.customer_id, row).businessName}</td>
                   <td>{getCreditPackageLabel(row)}</td>
                   <td><span className="price-accent">{formatCurrency(Number(row.balance || 0), settings)}</span></td>
                   <td><span className="price-accent">{formatCurrency(Number(row.accumulated_penalty || 0), settings)}</span></td>
@@ -1111,8 +1122,8 @@ function CreditControlPage({ initialSection = 'clients', clientFilter = 'all', t
                     />
                   </td>
                 )}
-                <td>{getCustomerDetails(row.customer_id).name}</td>
-                <td>{getCustomerDetails(row.customer_id).businessName}</td>
+                <td>{getCustomerDetails(row.customer_id, row).name}</td>
+                <td>{getCustomerDetails(row.customer_id, row).businessName}</td>
                 <td>{getCreditPackageLabel(row)}</td>
                 <td>{Array.isArray(row.items) ? row.items.map(item => `${item.name} × ${item.qty}`).join(', ') : '—'}</td>
                 <td><span className="price-accent">{formatCurrency(Number(row.total_amount || 0), settings)}</span></td>
@@ -1216,8 +1227,8 @@ function CreditControlPage({ initialSection = 'clients', clientFilter = 'all', t
                     />
                   </td>
                 )}
-                <td>{getCustomerDetails(row.customerId).name}</td>
-                <td>{getCustomerDetails(row.customerId).businessName}</td>
+                <td>{getCustomerDetails(row.customerId, row).name}</td>
+                <td>{getCustomerDetails(row.customerId, row).businessName}</td>
                 <td><span className="price-accent">{formatCurrency(Number(row.amount || 0), settings)}</span></td>
                 <td>{row.status}</td>
                 <td>{row.remark || '—'}</td>

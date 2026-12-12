@@ -1,4 +1,5 @@
 import { formatCurrency } from './currency';
+import { itemNameWithBrand } from './productSearch';
 import { generateQrSvg } from './qr';
 import { translateDocumentLanguage } from './localization';
 import { formatDateTime as formatSharedDateTime } from './dateFormat';
@@ -247,7 +248,7 @@ export function printReceiptHtml(html, targetWindow = null) {
   w.document.close();
 }
 
-export function buildBrandedReceiptHtml({ settings, sale }) {
+export function buildBrandedReceiptHtml({ settings, sale, products = [] }) {
   const t = translateDocumentLanguage;
   const formatSerializedLine = (item) => {
     const serials = Array.isArray(item?.serials) && item.serials.length
@@ -418,7 +419,7 @@ export function buildBrandedReceiptHtml({ settings, sale }) {
       <tbody>
         ${receiptItems.map(it => `
           <tr class="item-row">
-            <td>${it.name}${it.spec ? ` [${it.spec}]` : ''} ${it.qty ? `x${it.qty}` : ''}${formatSerializedLine(it)}</td>
+            <td>${escapeHtml(itemNameWithBrand(it, products))}${it.spec ? ` [${escapeHtml(it.spec)}]` : ''} ${it.qty ? `x${it.qty}` : ''}${formatSerializedLine(it)}</td>
             <td class="right">${formatCurrency(Number(it.lineTotal != null ? it.lineTotal : ((Number(it.price)||0) * (Number(it.qty)||1))), settings)}</td>
           </tr>`).join('')}
         <tr><td class="muted">${t('Subtotal')}</td><td class="right">${formatCurrency(sale.subtotal || 0, settings)}</td></tr>

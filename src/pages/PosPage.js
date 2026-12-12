@@ -1134,7 +1134,7 @@ function PosPage({ mode = 'retail' }) {
       };
       dispatch(recordSale(saleForPrint));
       setDiscountRequests((current) => current.filter((item) => String(item?._id || '') !== id));
-      const receiptHtml = buildBrandedReceiptHtml({ settings, sale: saleForPrint });
+      const receiptHtml = buildBrandedReceiptHtml({ settings, sale: saleForPrint, products });
       if (reservedPrintWindow && !reservedPrintWindow.closed) {
         printWindowUsed = true;
         printReceiptHtml(receiptHtml, reservedPrintWindow);
@@ -2072,7 +2072,7 @@ function PosPage({ mode = 'retail' }) {
         });
         dispatch(recordSale(saleForUi));
       }
-      const receiptHtml = shouldFinalizeLocally ? buildBrandedReceiptHtml({ settings, sale: saleForUi }) : '';
+      const receiptHtml = shouldFinalizeLocally ? buildBrandedReceiptHtml({ settings, sale: saleForUi, products }) : '';
       let invoiceForPrint = null;
       if (shouldFinalizeLocally) {
         try {
@@ -2121,7 +2121,7 @@ function PosPage({ mode = 'retail' }) {
               businessAddress: saleForUi.customerBusinessAddress || '',
               taxId: saleForUi.customerTaxId || ''
             } : { name: '—' }),
-            items: (saleForUi.items || []).map(i => ({ name: i.name, spec: i.spec, qty: i.qty, rate: i.price, per: 'pcs', soldUnits: Array.isArray(i.soldUnits) ? i.soldUnits : [] })),
+            items: (saleForUi.items || []).map(i => ({ productId: i.productId || '', sku: i.sku || '', name: i.name, brand: i.brand || '', spec: i.spec, qty: i.qty, rate: i.price, per: 'pcs', soldUnits: Array.isArray(i.soldUnits) ? i.soldUnits : [] })),
             subtotal: saleForUi.subtotal || 0,
             tax: saleForUi.tax || 0,
             total: saleForUi.total || 0,
@@ -2181,7 +2181,7 @@ function PosPage({ mode = 'retail' }) {
           printEscposReceipt();
         } else if (activePrintMode === 'invoice' && invoiceForPrint) {
           printWindowUsed = true;
-          printInvoiceA4(buildInvoiceA4Html({ settings, invoice: invoiceForPrint }), reservedPrintWindow);
+          printInvoiceA4(buildInvoiceA4Html({ settings, invoice: invoiceForPrint, products }), reservedPrintWindow);
         } else {
           printReceiptForMode();
         }
@@ -2605,12 +2605,25 @@ function PosPage({ mode = 'retail' }) {
                   {getVisibleStockBadge(p).text}
                 </div>
                 {sellPacks.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }} onClick={(event) => event.stopPropagation()}>
-                    <button type="button" className="btn" onClick={() => addToCart(p, 1)}>{t('1 piece')}</button>
+                  <select
+                    className="product-pack-select"
+                    defaultValue=""
+                    aria-label={t('Add piece, pack or carton')}
+                    onClick={(event) => event.stopPropagation()}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      event.target.value = '';
+                      if (value === 'piece') addToCart(p, 1);
+                      const pack = sellPacks.find((row) => row.name === value);
+                      if (pack) addToCart(p, pack.quantity, pack.name, pack.price);
+                    }}
+                  >
+                    <option value="">{t('Add')}</option>
+                    <option value="piece">{t('1 piece')}</option>
                     {sellPacks.map((pack) => (
-                      <button key={pack.name} type="button" className="btn" onClick={() => addToCart(p, pack.quantity, pack.name, pack.price)}>{pack.name}{Number(pack.price) > 0 ? ` ${formatCurrency(pack.price, settings)}` : ''}</button>
+                      <option key={pack.name} value={pack.name}>{pack.name}{Number(pack.price) > 0 ? ` · ${formatCurrency(pack.price, settings)}` : ''}</option>
                     ))}
-                  </div>
+                  </select>
                 )}
               </div>
               );
@@ -2633,12 +2646,25 @@ function PosPage({ mode = 'retail' }) {
                     {productSpec(p) && <div className="sku" style={{ color: '#64748b' }}>{productSpec(p)}</div>}
                     <div className="sku">{p.sku}</div>
                     {sellPacks.length > 0 && (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }} onClick={(event) => event.stopPropagation()}>
-                        <button type="button" className="btn" onClick={() => addToCart(p, 1)}>{t('1 piece')}</button>
+                      <select
+                        className="product-pack-select"
+                        defaultValue=""
+                        aria-label={t('Add piece, pack or carton')}
+                        onClick={(event) => event.stopPropagation()}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          event.target.value = '';
+                          if (value === 'piece') addToCart(p, 1);
+                          const pack = sellPacks.find((row) => row.name === value);
+                          if (pack) addToCart(p, pack.quantity, pack.name, pack.price);
+                        }}
+                      >
+                        <option value="">{t('Add')}</option>
+                        <option value="piece">{t('1 piece')}</option>
                         {sellPacks.map((pack) => (
-                          <button key={pack.name} type="button" className="btn" onClick={() => addToCart(p, pack.quantity, pack.name, pack.price)}>{pack.name}{Number(pack.price) > 0 ? ` ${formatCurrency(pack.price, settings)}` : ''}</button>
+                          <option key={pack.name} value={pack.name}>{pack.name}{Number(pack.price) > 0 ? ` · ${formatCurrency(pack.price, settings)}` : ''}</option>
                         ))}
-                      </div>
+                      </select>
                     )}
                   </div>
                   <div className="stock" style={{ color: getVisibleStockBadge(p).color }}>

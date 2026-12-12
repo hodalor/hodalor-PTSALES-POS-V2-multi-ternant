@@ -70,7 +70,8 @@ export function escposReceipt({ header, items, totals, footer, settings, sale })
   lines.push('--------------------------------');
   const fmt = (v) => formatCurrency(v, settings || {});
   groupReceiptItems(items).forEach(it => {
-    const nm = it.spec ? `${it.name} [${it.spec}]` : it.name;
+    const label = it.brand && !String(it.name || '').toLowerCase().includes(String(it.brand).toLowerCase()) ? `${it.brand} ${it.name}` : it.name;
+    const nm = it.spec ? `${label} [${it.spec}]` : label;
     lines.push(text(`${truncate(nm, 20)} x${it.qty}`));
     lines.push(right(`${fmt(Number(it.lineTotal != null ? it.lineTotal : (it.price * it.qty)))}`));
     (Array.isArray(it.serials) ? it.serials : []).forEach((serial) => {

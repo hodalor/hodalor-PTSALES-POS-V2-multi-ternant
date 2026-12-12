@@ -3114,6 +3114,22 @@ html, body, #root {
   grid-template-columns: repeat(auto-fill, minmax(154px, 1fr));
   gap: 10px;
 }
+.product-pack-select {
+  width: 100%;
+  max-width: 180px;
+  height: 32px;
+  margin-top: 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 0 28px 0 12px;
+}
+.product-list-item .product-pack-select {
+  max-width: 220px;
+}
 .product-card {
   display: grid;
   align-content: start;

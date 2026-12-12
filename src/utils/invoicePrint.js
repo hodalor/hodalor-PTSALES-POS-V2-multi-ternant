@@ -1,4 +1,5 @@
 import { formatCurrency } from './currency';
+import { itemNameWithBrand } from './productSearch';
 import { translateDocumentLanguage } from './localization';
 import { groupReceiptItems } from './print';
 
@@ -43,7 +44,7 @@ function amountInWords(amount, currencyLabel = '') {
   return `${curr}${a} ${b} Only`;
 }
 
-export function buildInvoiceA4Html({ settings, invoice }) {
+export function buildInvoiceA4Html({ settings, invoice, products = [] }) {
   const t = translateDocumentLanguage;
   const logoSrc = settings?.clientLogoUrl || '/clientlogo512.png';
   const addr = String(settings?.invoiceCompanyAddress || '').split('\n').map(s => s.trim()).filter(Boolean).join('<br/>');
@@ -66,7 +67,7 @@ export function buildInvoiceA4Html({ settings, invoice }) {
   const rows = items.map((it, idx) => `
     <tr>
       <td>${idx + 1}</td>
-      <td>${it.name}${it.spec ? ` (${it.spec})` : ''}${Array.isArray(it.serials) && it.serials.length > 0 ? it.serials.map((serial) => `<div style="font-size:11px;color:#555;margin-top:4px">${serial}</div>`).join('') : ''}</td>
+      <td>${itemNameWithBrand(it, products)}${it.spec ? ` (${it.spec})` : ''}${Array.isArray(it.serials) && it.serials.length > 0 ? it.serials.map((serial) => `<div style="font-size:11px;color:#555;margin-top:4px">${serial}</div>`).join('') : ''}</td>
       <td class="right">${Number(it.qty || 0)}</td>
       <td class="right">${formatCurrency(it.rate || 0, settings)}</td>
       <td>${it.per || 'pcs'}</td>
