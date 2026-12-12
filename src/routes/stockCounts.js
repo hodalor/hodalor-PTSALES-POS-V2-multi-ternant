@@ -82,11 +82,10 @@ function isMasterUser(user) {
 }
 
 function accessibleBranchIds(user) {
-  if (isMasterUser(user)) return 'all';
-  const assigned = user?.assignedBranches;
-  if (assigned === 'all') return 'all';
   const role = String(user?.role || '').toLowerCase();
-  if ((assigned == null || assigned === '') && (role === 'admin' || role === 'superadmin')) return 'all';
+  if (role === 'admin' || role === 'superadmin' || isMasterUser(user)) return 'all';
+  const assigned = user?.assignedBranches ?? 'all';
+  if (assigned === 'all') return 'all';
   const ids = new Set();
   if (user?.branchId) ids.add(String(user.branchId));
   (Array.isArray(assigned) ? assigned : (assigned ? [assigned] : [])).forEach((id) => {
@@ -110,21 +109,27 @@ async function grantsOf(req) {
   return grants;
 }
 
-function canCountType(grants, inventoryType) {
+function skipsCountGrant(user) {
+  const role = String(user?.role || '').toLowerCase();
+  return role === 'admin' || role === 'superadmin' || isMasterUser(user);
+}
+
+function canCountType(user, grants, inventoryType) {
+  if (skipsCountGrant(user)) return true;
   const key = STOCK_COUNT_VIEW_GRANTS[normalizeInventoryType(inventoryType)];
   return grants.has(key);
 }
 
 function canReadCount(user, grants, count) {
-  if (isMasterUser(user)) return true;
+  if (skipsCountGrant(user)) return true;
   if (!branchAllowed(user, count.branchId)) return false;
   const type = normalizeInventoryType(count.inventoryType);
-  return canCountType(grants, type) || canDirectorApproveCount(user, type) || canManagerApproveCount(user, type);
+  return canCountType(user, grants, type) || canDirectorApproveCount(user, type) || canManagerApproveCount(user, type);
 }
 
 function canWriteCount(user, grants, count) {
-  if (isMasterUser(user)) return true;
-  return branchAllowed(user, count.branchId) && canCountType(grants, normalizeInventoryType(count.inventoryType));
+  if (skipsCountGrant(user)) return true;
+  return branchAllowed(user, count.branchId) && canCountType(user, grants, normalizeInventoryType(count.inventoryType));
 }
 
 function deny(res, message) {
@@ -488,10 +493,10 @@ r.post('/', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) =
     const branch = await Branch.findOne({ id: branchId }).lean();
     const inventoryType = normalizeInventoryType(req.body?.inventoryType || branch?.branchType || 'retail');
     const grants = await grantsOf(req);
-    if (!isMasterUser(req.user) && !branchAllowed(req.user, branchId)) {
+    if (!skipsCountGrant(req.user) && !branchAllowed(req.user, branchId)) {
       return deny(res, 'You can only count branches assigned to you');
     }
-    if (!isMasterUser(req.user) && !canCountType(grants, inventoryType)) {
+    if (!canCountType(req.user, grants, inventoryType)) {
       return deny(res, 'You can only count the department assigned to you');
     }
     const existing = await StockCount.findOne({
