@@ -1,0 +1,614 @@
+import { Router } from 'express';
+import mongoose from 'mongoose';
+import Product from '../models/Product.js';
+import ProductUnit from '../models/ProductUnit.js';
+import Branch from '../models/Branch.js';
+import Sale from '../models/Sale.js';
+import PurchaseRequest from '../models/PurchaseRequest.js';
+import TransferRequest from '../models/TransferRequest.js';
+import WholesaleOperation from '../models/WholesaleOperation.js';
+import StockCount from '../models/StockCount.js';
+import Audit from '../models/Audit.js';
+import ServerLog from '../models/ServerLog.js';
+import { requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
+import { getMapQty, getStockTarget, markInventoryModified, setMapQty } from '../utils/inventory.js';
+import { normalizeInventoryType, normalizeTrackType } from '../utils/productUnits.js';
+import { canCompleteManagerStageAsActor } from '../utils/approvalWorkflow.js';
+import { safeErrorMessage, safeErrorStatus } from '../utils/safeError.js';
+
+const r = Router();
+r.use(requireAuth);
+
+const COUNT_ROLES = ['Admin', 'Manager', 'Inventory Staff', 'SuperAdmin', 'Director'];
+const APPROVE_ROLES = ['Admin', 'Manager', 'SuperAdmin', 'Director'];
+const OPEN_STATUSES = ['draft', 'paused', 'pending_approval', 'pending_director', 'pending_manager'];
+const DIRECTOR_STATUSES = ['pending_approval', 'pending_director'];
+const STOCK_COUNT_APPROVAL_GRANTS = [
+  'approve_retail_director', 'approve_retail_manager', 'approve_retail_stock_count_director', 'approve_retail_stock_count_manager', 'approve_adjustments',
+  'approve_distribution_director', 'approve_distribution_manager', 'approve_distribution_stock_count_director', 'approve_distribution_stock_count_manager',
+  'approve_warehouse_director', 'approve_warehouse_manager', 'approve_warehouse_stock_count_director', 'approve_warehouse_stock_count_manager'
+];
+
+function userGrants(user) {
+  return Array.isArray(user?.grants) ? user.grants : [];
+}
+
+function hasGrant(user, keys) {
+  const grants = userGrants(user);
+  return keys.some((key) => grants.includes(key));
+}
+
+function approvalArea(inventoryType) {
+  const kind = normalizeInventoryType(inventoryType);
+  if (kind === 'warehouse') {
+    return {
+      director: ['approve_warehouse_director', 'approve_warehouse_stock_count_director'],
+      manager: ['approve_warehouse_manager', 'approve_warehouse_stock_count_manager']
+    };
+  }
+  if (kind === 'wholesale') {
+    return {
+      director: ['approve_distribution_director', 'approve_distribution_stock_count_director'],
+      manager: ['approve_distribution_manager', 'approve_distribution_stock_count_manager']
+    };
+  }
+  return {
+    director: ['approve_retail_director', 'approve_retail_stock_count_director'],
+    manager: ['approve_retail_manager', 'approve_retail_stock_count_manager', 'approve_adjustments']
+  };
+}
+
+function canDirectorApproveCount(user, inventoryType) {
+  const role = String(user?.role || '').toLowerCase();
+  if (['admin', 'superadmin', 'director'].includes(role)) return true;
+  return hasGrant(user, approvalArea(inventoryType).director);
+}
+
+function canManagerApproveCount(user, inventoryType) {
+  const role = String(user?.role || '').toLowerCase();
+  if (['admin', 'superadmin', 'manager'].includes(role)) return true;
+  return hasGrant(user, approvalArea(inventoryType).manager);
+}
+
+function productLookupQuery(productId) {
+  const pid = String(productId || '');
+  const or = [{ id: pid }];
+  if (mongoose.isValidObjectId(pid)) or.push({ _id: pid });
+  return { $or: or };
+}
+
+function lineKey(productId, variantId) {
+  return `${String(productId || '')}::${String(variantId || '')}`;
+}
+
+function num(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function roundQty(value) {
+  return Math.round(num(value) * 1000) / 1000;
+}
+
+function actorName(user) {
+  return String(user?.name || user?.username || 'unknown');
+}
+
+function addMove(map, key, field, amount) {
+  const qty = num(amount);
+  if (!key || !qty) return;
+  const row = map.get(key) || { received: 0, sold: 0, other: 0 };
+  row[field] += qty;
+  map.set(key, row);
+}
+
+function lineItems(doc) {
+  const items = Array.isArray(doc?.items) ? doc.items : [];
+  if (items.length) return items;
+  if (doc?.productId) return [doc];
+  return [];
+}
+
+function itemQty(item) {
+  return num(item?.baseUnits != null ? item.baseUnits : item?.qty);
+}
+
+async function bookQtyMap(products, branchId, inventoryType) {
+  const serializedIds = [];
+  const map = new Map();
+  for (const product of products) {
+    const productId = String(product.id || product._id || '');
+    const trackType = normalizeTrackType(product.trackType);
+    const variants = Array.isArray(product.variants) ? product.variants : [];
+    if (trackType === 'serialized') {
+      if (variants.length) {
+        variants.forEach((variant) => serializedIds.push(lineKey(productId, variant.id)));
+      } else {
+        serializedIds.push(lineKey(productId, ''));
+      }
+      continue;
+    }
+    if (variants.length) {
+      variants.forEach((variant) => {
+        const field = inventoryType === 'warehouse'
+          ? variant.warehouseStockByBranch
+          : (inventoryType === 'wholesale' ? variant.wholesaleStockByBranch : variant.stockByBranch);
+        map.set(lineKey(productId, variant.id), roundQty(getMapQty(field, branchId)));
+      });
+    } else {
+      const field = inventoryType === 'warehouse'
+        ? product.warehouseStockByBranch
+        : (inventoryType === 'wholesale' ? product.wholesaleStockByBranch : product.stockByBranch);
+      map.set(lineKey(productId, ''), roundQty(getMapQty(field, branchId)));
+    }
+  }
+  if (serializedIds.length) {
+    const rows = await ProductUnit.aggregate([
+      { $match: { branchId: String(branchId), inventoryType, status: 'in_stock' } },
+      { $group: { _id: { productId: '$productId', variantId: { $ifNull: ['$variantId', ''] } }, count: { $sum: 1 } } }
+    ]);
+    rows.forEach((row) => {
+      map.set(lineKey(row?._id?.productId, row?._id?.variantId), num(row.count));
+    });
+    serializedIds.forEach((key) => {
+      if (!map.has(key)) map.set(key, 0);
+    });
+  }
+  return map;
+}
+
+function buildLine(product, variant, branchId, inventoryType, book) {
+  const productId = String(product.id || product._id || '');
+  const variantId = variant ? String(variant.id || '') : '';
+  const trackType = normalizeTrackType(product.trackType);
+  return {
+    lineKey: lineKey(productId, variantId),
+    productId,
+    variantId,
+    name: variant ? `${product.name || 'Product'} · ${variant.label || variant.sku || 'Variant'}` : (product.name || 'Product'),
+    sku: String((variant && variant.sku) || product.sku || ''),
+    category: String(product.category || ''),
+    costPrice: num((variant && variant.costPrice) || product.costPrice),
+    batchNumber: String(product.batchNumber || product.batch || ''),
+    expiryDate: product.expiryDate || null,
+    trackType,
+    openingQty: num(book.get(lineKey(productId, variantId))),
+    receivedQty: 0,
+    soldQty: 0,
+    otherQty: 0,
+    expectedQty: num(book.get(lineKey(productId, variantId))),
+    actualQty: null,
+    countedAt: null,
+    appliedDelta: 0
+  };
+}
+
+async function snapshotLines(branchId, inventoryType) {
+  const products = await Product.find({}).lean();
+  const book = await bookQtyMap(products, branchId, inventoryType);
+  const lines = [];
+  products.forEach((product) => {
+    const variants = Array.isArray(product.variants) ? product.variants : [];
+    if (variants.length && normalizeTrackType(product.trackType) !== 'serialized') {
+      variants.forEach((variant) => lines.push(buildLine(product, variant, branchId, inventoryType, book)));
+      return;
+    }
+    if (variants.length && normalizeTrackType(product.trackType) === 'serialized') {
+      variants.forEach((variant) => lines.push(buildLine(product, variant, branchId, inventoryType, book)));
+      return;
+    }
+    lines.push(buildLine(product, null, branchId, inventoryType, book));
+  });
+  return lines.sort((a, b) => String(a.name).localeCompare(String(b.name)));
+}
+
+async function movementMap(count) {
+  const branchId = String(count.branchId || '');
+  const inventoryType = normalizeInventoryType(count.inventoryType);
+  const from = count.startedAt || count.createdAt || new Date();
+  const moves = new Map();
+  const sales = await Sale.find({
+    branchId,
+    inventoryType,
+    created_at: { $gte: from }
+  }).select('items').lean();
+  sales.forEach((sale) => {
+    (sale.items || []).forEach((item) => {
+      if (Array.isArray(item.components) && item.components.length) {
+        item.components.forEach((component) => {
+          addMove(moves, lineKey(component.productId, component.variantId), 'sold', component.qty);
+        });
+        return;
+      }
+      addMove(moves, lineKey(item.productId, item.variantId), 'sold', item.qty);
+    });
+  });
+  if (inventoryType === 'retail') {
+    const purchases = await PurchaseRequest.find({
+      branchId,
+      status: 'approved',
+      approved_at: { $gte: from }
+    }).select('items productId variantId baseUnits').lean();
+    purchases.forEach((doc) => {
+      lineItems(doc).forEach((item) => {
+        if (item.status === 'cancelled') return;
+        addMove(moves, lineKey(item.productId || doc.productId, item.variantId || doc.variantId), 'received', itemQty(item));
+      });
+    });
+    const transfers = await TransferRequest.find({
+      status: 'approved',
+      approved_at: { $gte: from },
+      $or: [{ from: branchId }, { to: branchId }]
+    }).select('items productId variantId qty from to').lean();
+    transfers.forEach((doc) => {
+      const inbound = String(doc.to || '') === branchId;
+      const outbound = String(doc.from || '') === branchId;
+      lineItems(doc).forEach((item) => {
+        if (item.status === 'cancelled') return;
+        const key = lineKey(item.productId || doc.productId, item.variantId || doc.variantId);
+        const qty = itemQty(item);
+        if (inbound) addMove(moves, key, 'received', qty);
+        if (outbound) addMove(moves, key, 'other', -qty);
+      });
+    });
+  } else {
+    const ops = await WholesaleOperation.find({
+      status: 'approved',
+      operationArea: inventoryType,
+      executedAt: { $gte: from },
+      $or: [{ branchId }, { fromBranchId: branchId }, { toBranchId: branchId }]
+    }).select('operationType items productId variantId qty adjustmentType fromBranchId toBranchId fromInventoryType toInventoryType').lean();
+    ops.forEach((doc) => {
+      const type = String(doc.operationType || '');
+      lineItems(doc).forEach((item) => {
+        if (item.status === 'cancelled') return;
+        const key = lineKey(item.productId || doc.productId, item.variantId || doc.variantId);
+        const qty = itemQty(item) || num(doc.qty);
+        if (type === 'purchase' && String(doc.branchId || doc.toBranchId || '') === branchId) {
+          addMove(moves, key, 'received', qty);
+        } else if (type === 'refund' && String(doc.branchId || '') === branchId) {
+          addMove(moves, key, 'received', qty);
+        } else if (type === 'adjustment' && String(doc.branchId || '') === branchId) {
+          const signed = String(item.adjustmentType || doc.adjustmentType) === 'decrease' ? -qty : qty;
+          addMove(moves, key, signed >= 0 ? 'received' : 'other', signed);
+        } else if (type === 'transfer') {
+          if (String(doc.toBranchId || '') === branchId && normalizeInventoryType(doc.toInventoryType) === inventoryType) {
+            addMove(moves, key, 'received', qty);
+          }
+          if (String(doc.fromBranchId || '') === branchId && normalizeInventoryType(doc.fromInventoryType) === inventoryType) {
+            addMove(moves, key, 'other', -qty);
+          }
+        }
+      });
+    });
+  }
+  return moves;
+}
+
+async function refreshOpenCount(count) {
+  if (!OPEN_STATUSES.includes(String(count.status || ''))) return count;
+  const products = await Product.find({}).lean();
+  const book = await bookQtyMap(products, count.branchId, count.inventoryType);
+  const moves = await movementMap(count);
+  const byKey = new Map((count.lines || []).map((line) => [line.lineKey, line]));
+  products.forEach((product) => {
+    const variants = Array.isArray(product.variants) ? product.variants : [];
+    const rows = variants.length ? variants : [null];
+    rows.forEach((variant) => {
+      const key = lineKey(product.id || product._id, variant ? variant.id : '');
+      if (!byKey.has(key)) {
+        const line = buildLine(product, variant, count.branchId, count.inventoryType, book);
+        line.openingQty = 0;
+        byKey.set(key, line);
+      }
+    });
+  });
+  count.lines = Array.from(byKey.values()).map((line) => {
+    const expected = roundQty(book.get(line.lineKey) || 0);
+    const move = moves.get(line.lineKey) || { received: 0, sold: 0, other: 0 };
+    const received = roundQty(move.received);
+    const sold = roundQty(move.sold);
+    const explained = roundQty(num(line.openingQty) + received - sold);
+    const other = roundQty(expected - explained);
+    return {
+      ...line.toObject?.() || line,
+      receivedQty: received,
+      soldQty: sold,
+      otherQty: other,
+      expectedQty: expected
+    };
+  }).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+  count.markModified('lines');
+  await count.save();
+  return count;
+}
+
+function summary(lines) {
+  const rows = Array.isArray(lines) ? lines : [];
+  let matched = 0;
+  let shortages = 0;
+  let overages = 0;
+  let pending = 0;
+  let counted = 0;
+  let varianceValue = 0;
+  rows.forEach((line) => {
+    if (line.actualQty == null || line.actualQty === '') {
+      pending += 1;
+      return;
+    }
+    counted += 1;
+    const diff = roundQty(num(line.actualQty) - num(line.expectedQty));
+    varianceValue += diff * num(line.costPrice);
+    if (diff < 0) shortages += 1;
+    else if (diff > 0) overages += 1;
+    else matched += 1;
+  });
+  return {
+    products: rows.length,
+    counted,
+    matched,
+    shortages,
+    overages,
+    pending,
+    varianceValue
+  };
+}
+
+function present(count) {
+  const doc = count.toObject ? count.toObject() : count;
+  return { ...doc, summary: summary(doc.lines) };
+}
+
+async function nextNumber() {
+  const year = new Date().getFullYear();
+  const prefix = `SC-${year}-`;
+  const latest = await StockCount.findOne({ number: new RegExp(`^${prefix}`) }).sort({ createdAt: -1 }).select('number').lean();
+  const seq = latest ? (Number(String(latest.number).split('-').pop()) || 0) + 1 : 1;
+  return `${prefix}${String(seq).padStart(3, '0')}`;
+}
+
+r.get('/', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (req, res) => {
+  const query = {};
+  if (req.query.status) query.status = String(req.query.status);
+  if (req.query.branchId) query.branchId = String(req.query.branchId);
+  const rows = await StockCount.find(query).sort({ createdAt: -1 }).limit(200);
+  res.json(rows.map((row) => {
+    const full = present(row);
+    const { lines, ...rest } = full;
+    return { ...rest, lineCount: Array.isArray(lines) ? lines.length : 0 };
+  }));
+});
+
+r.get('/:id', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (req, res) => {
+  const count = await StockCount.findById(req.params.id);
+  if (!count) return res.status(404).json({ error: 'Stock count not found' });
+  await refreshOpenCount(count);
+  res.json(present(count));
+});
+
+r.post('/', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (req, res) => {
+  try {
+    const branchId = String(req.body?.branchId || '').trim();
+    if (!branchId) return res.status(400).json({ error: 'Choose a branch' });
+    const branch = await Branch.findOne({ id: branchId }).lean();
+    const inventoryType = normalizeInventoryType(req.body?.inventoryType || branch?.branchType || 'retail');
+    const existing = await StockCount.findOne({
+      branchId,
+      inventoryType,
+      status: { $in: OPEN_STATUSES }
+    }).lean();
+    if (existing) {
+      return res.status(409).json({ error: 'This branch already has an open stock count. Continue that count or wait until it is approved.', countId: String(existing._id) });
+    }
+    const lines = await snapshotLines(branchId, inventoryType);
+    const count = await StockCount.create({
+      number: await nextNumber(),
+      branchId,
+      branchName: branch?.name || '',
+      inventoryType,
+      title: String(req.body?.title || 'Full Stock Count'),
+      note: String(req.body?.note || ''),
+      status: 'draft',
+      startedAt: new Date(),
+      initiatorId: String(req.user?.id || req.user?._id || ''),
+      initiatorName: actorName(req.user),
+      initiatorRole: String(req.user?.role || ''),
+      lines
+    });
+    res.status(201).json(present(count));
+  } catch (error) {
+    res.status(safeErrorStatus(error)).json({ error: safeErrorMessage(error, 'Could not start stock count') });
+  }
+});
+
+r.patch('/:id/lines', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (req, res) => {
+  const count = await StockCount.findById(req.params.id);
+  if (!count) return res.status(404).json({ error: 'Stock count not found' });
+  if (!['draft', 'paused'].includes(count.status)) {
+    return res.status(400).json({ error: 'This count is locked. Only a draft or paused count can be edited.' });
+  }
+  const updates = Array.isArray(req.body?.lines) ? req.body.lines : [];
+  const byKey = new Map(updates.map((line) => [String(line.lineKey || lineKey(line.productId, line.variantId)), line]));
+  count.lines = (count.lines || []).map((line) => {
+    const update = byKey.get(line.lineKey);
+    if (!update || !Object.prototype.hasOwnProperty.call(update, 'actualQty')) return line;
+    const raw = update.actualQty;
+    const actualQty = raw === '' || raw == null ? null : Math.max(0, roundQty(raw));
+    return {
+      ...(line.toObject?.() || line),
+      actualQty,
+      countedAt: actualQty == null ? null : new Date()
+    };
+  });
+  if (count.status === 'paused') count.status = 'draft';
+  count.markModified('lines');
+  await count.save();
+  res.json(present(count));
+});
+
+r.post('/:id/pause', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (req, res) => {
+  const count = await StockCount.findById(req.params.id);
+  if (!count) return res.status(404).json({ error: 'Stock count not found' });
+  if (count.status !== 'draft') return res.status(400).json({ error: 'Only an open count can be paused' });
+  count.status = 'paused';
+  count.pausedAt = new Date();
+  await count.save();
+  res.json(present(count));
+});
+
+r.post('/:id/resume', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (req, res) => {
+  const count = await StockCount.findById(req.params.id);
+  if (!count) return res.status(404).json({ error: 'Stock count not found' });
+  if (count.status !== 'paused') return res.status(400).json({ error: 'Only a paused count can be resumed' });
+  count.status = 'draft';
+  await refreshOpenCount(count);
+  res.json(present(count));
+});
+
+r.post('/:id/submit', requireRoleOrPerm(COUNT_ROLES, 'view_inventory'), async (req, res) => {
+  const count = await StockCount.findById(req.params.id);
+  if (!count) return res.status(404).json({ error: 'Stock count not found' });
+  if (!['draft', 'paused'].includes(count.status)) return res.status(400).json({ error: 'This count was already submitted' });
+  await refreshOpenCount(count);
+  const pending = (count.lines || []).filter((line) => line.actualQty == null).length;
+  if (pending > 0 && req.body?.allowPending !== true) {
+    return res.status(400).json({ error: `${pending} products still have no physical count. Count them, or submit the lines that are ready.`, pending });
+  }
+  count.status = 'pending_director';
+  count.submittedAt = new Date();
+  count.note = String(req.body?.note || count.note || '');
+  await count.save();
+  res.json(present(count));
+});
+
+r.post('/:id/approve', requireRoleOrPerm(APPROVE_ROLES, STOCK_COUNT_APPROVAL_GRANTS), async (req, res) => {
+  const count = await StockCount.findById(req.params.id);
+  if (!count) return res.status(404).json({ error: 'Stock count not found' });
+  const status = String(count.status || '');
+  if (![...DIRECTOR_STATUSES, 'pending_manager'].includes(status)) {
+    return res.status(400).json({ error: 'Only a submitted count can be approved' });
+  }
+  const remark = String(req.body?.remark || '');
+  if (DIRECTOR_STATUSES.includes(status)) {
+    if (!canDirectorApproveCount(req.user, count.inventoryType)) {
+      return res.status(403).json({ error: 'Director approval for this department is required' });
+    }
+    count.status = 'pending_manager';
+    count.directorApproverName = actorName(req.user);
+    count.directorApproverRole = String(req.user?.role || '');
+    count.directorApprovalRemark = remark;
+    count.directorApprovedAt = new Date();
+    await count.save();
+    return res.json(present(count));
+  }
+  if (!canManagerApproveCount(req.user, count.inventoryType)) {
+    return res.status(403).json({ error: 'Manager approval for this department is required' });
+  }
+  if (!canCompleteManagerStageAsActor(req.user, count.directorApproverName)) {
+    return res.status(403).json({ error: 'Manager approval must be a different person from the director approver' });
+  }
+  try {
+    await refreshOpenCount(count);
+    const inventoryType = normalizeInventoryType(count.inventoryType);
+    const applied = [];
+    const serializedVariances = [];
+    for (const line of count.lines || []) {
+      if (line.actualQty == null) continue;
+      const expected = roundQty(line.expectedQty);
+      const actual = roundQty(line.actualQty);
+      const delta = roundQty(actual - expected);
+      if (!delta) {
+        line.appliedDelta = 0;
+        continue;
+      }
+      if (line.trackType === 'serialized') {
+        line.appliedDelta = 0;
+        serializedVariances.push({ product: line.name, sku: line.sku, delta });
+        continue;
+      }
+      const product = await Product.findOne(productLookupQuery(line.productId));
+      if (!product) {
+        const err = new Error(`Product not found (${line.name || line.productId}). Remove that line or restore the product, then approve again.`);
+        err.status = 400;
+        throw err;
+      }
+      const target = getStockTarget(product, line.variantId || '', inventoryType);
+      if (!target) {
+        const err = new Error(`Could not find stock for ${line.name || line.productId}`);
+        err.status = 400;
+        throw err;
+      }
+      const current = roundQty(getMapQty(target.container, count.branchId));
+      const next = Math.max(0, roundQty(current + delta));
+      setMapQty(target.container, count.branchId, next);
+      markInventoryModified(target);
+      await product.save();
+      line.appliedDelta = roundQty(next - current);
+      applied.push({ product: line.name, sku: line.sku, delta: line.appliedDelta });
+    }
+    count.markModified('lines');
+    count.status = 'approved';
+    count.approvedAt = new Date();
+    count.managerApproverName = actorName(req.user);
+    count.managerApproverRole = String(req.user?.role || '');
+    count.managerApprovalRemark = remark;
+    count.managerApprovedAt = new Date();
+    count.approverName = actorName(req.user);
+    count.approverRole = String(req.user?.role || '');
+    count.approvalRemark = remark;
+    await count.save();
+    res.json(present(count));
+    Promise.resolve().then(async () => {
+      await Audit.create({
+        actor: actorName(req.user),
+        actionType: 'stock_count_approve',
+        details: {
+          stockCountId: String(count._id),
+          number: count.number,
+          branchId: count.branchId,
+          inventoryType,
+          adjustments: applied,
+          serializedVariances
+        },
+        remark: remark || `Approved ${count.number}`,
+        branchId: count.branchId
+      }).catch(() => {});
+      await ServerLog.create({
+        level: 'info',
+        actor: actorName(req.user),
+        route: `/api/stock-counts/${count._id}/approve`,
+        method: 'POST',
+        status: 200,
+        message: `Approved stock count ${count.number}`
+      }).catch(() => {});
+    });
+  } catch (error) {
+    console.error('stock count approve failed', error);
+    res.status(safeErrorStatus(error)).json({ error: safeErrorMessage(error, 'Could not approve stock count') });
+  }
+});
+
+r.post('/:id/reject', requireRoleOrPerm(APPROVE_ROLES, STOCK_COUNT_APPROVAL_GRANTS), async (req, res) => {
+  const count = await StockCount.findById(req.params.id);
+  if (!count) return res.status(404).json({ error: 'Stock count not found' });
+  const status = String(count.status || '');
+  if (![...DIRECTOR_STATUSES, 'pending_manager'].includes(status)) {
+    return res.status(400).json({ error: 'Only a submitted count can be rejected' });
+  }
+  const directorStage = DIRECTOR_STATUSES.includes(status);
+  if (directorStage && !canDirectorApproveCount(req.user, count.inventoryType)) {
+    return res.status(403).json({ error: 'Director approval for this department is required' });
+  }
+  if (!directorStage && !canManagerApproveCount(req.user, count.inventoryType)) {
+    return res.status(403).json({ error: 'Manager approval for this department is required' });
+  }
+  count.status = 'rejected';
+  count.rejectedAt = new Date();
+  count.approverName = actorName(req.user);
+  count.approverRole = String(req.user?.role || '');
+  count.rejectionRemark = String(req.body?.remark || '');
+  await count.save();
+  res.json(present(count));
+});
+
+export default r;
