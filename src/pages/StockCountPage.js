@@ -5,6 +5,7 @@ import * as stockCountsApi from '../api/stockCounts';
 
 const PAGE_SIZES = [25, 50, 100];
 const EMPTY_LINES = [];
+const EMPTY_GRANTS = [];
 
 function inventoryLabel(type) {
   if (type === 'wholesale') return 'Distribution';
@@ -52,6 +53,31 @@ function statusLabel(status) {
   return status || '';
 }
 
+const VIEW_GRANT = {
+  retail: 'view_retail_stock_count',
+  wholesale: 'view_distribution_stock_count',
+  warehouse: 'view_warehouse_stock_count'
+};
+
+function lineMoney(line, draftValue) {
+  const diff = differenceOf(line, draftValue);
+  if (diff == null) return { shortage: null, overage: null };
+  const amount = Math.round(Math.abs(diff) * Number(line?.costPrice || 0) * 100) / 100;
+  if (diff < 0) return { shortage: amount, overage: 0 };
+  if (diff > 0) return { shortage: 0, overage: amount };
+  return { shortage: 0, overage: 0 };
+}
+
+function formatMoney(currency, amount) {
+  return `${currency} ${Number(amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function peopleOnCount(count) {
+  const names = (Array.isArray(count?.participants) ? count.participants : []).map((person) => person?.name).filter(Boolean);
+  if (names.length) return names.join(', ');
+  return count?.initiatorName || '—';
+}
+
 function approvalGrants(inventoryType) {
   if (inventoryType === 'warehouse') {
     return {
@@ -92,18 +118,37 @@ export default function StockCountPage() {
   const [pageSize, setPageSize] = useState(50);
   const [saveState, setSaveState] = useState('saved');
   const [pendingSubmit, setPendingSubmit] = useState(false);
+  const [decision, setDecision] = useState('');
+  const [remark, setRemark] = useState('');
   const draftRef = useRef({});
   const [draft, setDraft] = useState({});
   const saveTimer = useRef(null);
   const requestRef = useRef(0);
 
   const role = String(auth?.role || '').toLowerCase();
-  const grants = Array.isArray(auth?.grants) ? auth.grants : [];
+  const grants = useMemo(() => (Array.isArray(auth?.grants) ? auth.grants : EMPTY_GRANTS), [auth?.grants]);
   const areaGrants = approvalGrants(count?.inventoryType);
   const canDirectorApprove = ['admin', 'superadmin', 'director'].includes(role) || areaGrants.director.some((grant) => grants.includes(grant));
   const canManagerApprove = ['admin', 'superadmin', 'manager'].includes(role) || areaGrants.manager.some((grant) => grants.includes(grant));
   const sameAsDirector = String(auth?.user?.name || '').trim().toLowerCase() === String(count?.directorApproverName || '').trim().toLowerCase();
   const canFinishManager = canManagerApprove && (!sameAsDirector || ['admin', 'superadmin'].includes(role));
+  const countableBranches = useMemo(() => {
+    const assigned = auth?.user?.assignedBranches;
+    const allBranches = assigned === 'all' || ((assigned == null || assigned === '') && ['admin', 'superadmin'].includes(role));
+    const allowed = new Set();
+    if (!allBranches) {
+      if (auth?.user?.branchId) allowed.add(String(auth.user.branchId));
+      (Array.isArray(assigned) ? assigned : (assigned ? [assigned] : [])).forEach((id) => {
+        if (id) allowed.add(String(id));
+      });
+    }
+    return branches.filter((branch) => {
+      if (!allBranches && !allowed.has(String(branch.id))) return false;
+      const type = branch.branchType === 'warehouse' ? 'warehouse' : branch.branchType === 'wholesale' ? 'wholesale' : 'retail';
+      return grants.includes(VIEW_GRANT[type]);
+    });
+  }, [auth?.user, branches, grants, role]);
+  const canWriteThis = !!count && countableBranches.some((branch) => String(branch.id) === String(count.branchId));
 
   const loadList = useCallback(async () => {
     const list = await stockCountsApi.listStockCounts();
@@ -115,8 +160,10 @@ export default function StockCountPage() {
   }, [loadList]);
 
   useEffect(() => {
-    if (!branchId && currentBranchId) setBranchId(currentBranchId);
-  }, [branchId, currentBranchId]);
+    if (countableBranches.some((branch) => String(branch.id) === String(branchId))) return;
+    const preferred = countableBranches.find((branch) => String(branch.id) === String(currentBranchId));
+    setBranchId(preferred?.id || countableBranches[0]?.id || '');
+  }, [branchId, countableBranches, currentBranchId]);
 
   const openCount = useCallback(async (id, { silent } = {}) => {
       const ticket = ++requestRef.current;
@@ -231,15 +278,32 @@ export default function StockCountPage() {
     }
   }
 
+  async function confirmDecision() {
+    const text = remark.trim();
+    if (!text) {
+      setError(decision === 'reject' ? 'Enter a remark before rejecting this count' : 'Enter a remark before approving this count');
+      return;
+    }
+    const action = decision;
+    setDecision('');
+    await runAction(action, () => (
+      action === 'approve'
+        ? stockCountsApi.approveStockCount(count._id, text)
+        : stockCountsApi.rejectStockCount(count._id, text)
+    ));
+  }
+
   function exportCsv() {
     const lines = count?.lines || [];
-    const header = ['Product', 'SKU', 'Category', 'Expiry', 'Opening', 'Received', 'Sold', 'Other', 'Expected', 'Actual', 'Difference', 'Status'];
+    const header = ['Product', 'SKU', 'Category', 'Expiry', 'Opening', 'Received', 'Sold', 'Other', 'Expected', 'Actual', 'Difference', 'Shortage amount', 'Overage amount', 'Counted by', 'Status'];
     const body = lines.map((line) => {
       const diff = differenceOf(line, draft[line.lineKey]);
+      const money = lineMoney(line, draft[line.lineKey]);
       return [
         line.name, line.sku, line.category, line.expiryDate ? formatDay(line.expiryDate) : '',
         line.openingQty, line.receivedQty, line.soldQty, line.otherQty, line.expectedQty,
-        draft[line.lineKey] ?? (line.actualQty ?? ''), diff ?? '', lineStatus(line, draft[line.lineKey])
+        draft[line.lineKey] ?? (line.actualQty ?? ''), diff ?? '', money.shortage ?? '', money.overage ?? '',
+        line.countedByName || '', lineStatus(line, draft[line.lineKey])
       ];
     });
     const csv = [header, ...body].map((row) => row.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
@@ -254,16 +318,17 @@ export default function StockCountPage() {
 
   const lines = useMemo(() => (Array.isArray(count?.lines) ? count.lines : EMPTY_LINES), [count]);
   const cards = useMemo(() => {
-    const summary = { products: lines.length, counted: 0, matched: 0, shortages: 0, overages: 0, pending: 0, variance: 0 };
+    const summary = { products: lines.length, counted: 0, matched: 0, shortages: 0, overages: 0, pending: 0, shortageValue: 0, overageValue: 0 };
     lines.forEach((line) => {
       const status = lineStatus(line, draft[line.lineKey]);
-      const diff = differenceOf(line, draft[line.lineKey]);
+      const money = lineMoney(line, draft[line.lineKey]);
       if (status === 'pending') summary.pending += 1;
       else summary.counted += 1;
       if (status === 'matched') summary.matched += 1;
       if (status === 'shortage') summary.shortages += 1;
       if (status === 'overage') summary.overages += 1;
-      if (diff != null) summary.variance += diff * Number(line.costPrice || 0);
+      summary.shortageValue += Number(money.shortage || 0);
+      summary.overageValue += Number(money.overage || 0);
     });
     return summary;
   }, [lines, draft]);
@@ -285,7 +350,7 @@ export default function StockCountPage() {
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, pageCount);
   const visible = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
-  const editable = count && ['draft'].includes(count.status);
+  const editable = canWriteThis && count?.status === 'draft';
   const openRows = rows.filter((row) => ['draft', 'paused', 'pending_approval', 'pending_director', 'pending_manager'].includes(row.status));
   const historyRows = rows.filter((row) => ['approved', 'rejected', 'pending_approval', 'pending_director', 'pending_manager'].includes(row.status));
 
@@ -298,9 +363,13 @@ export default function StockCountPage() {
     const actualRaw = draft[line.lineKey] !== undefined ? draft[line.lineKey] : line.actualQty;
     if (actualRaw !== '' && actualRaw != null) acc.actual += Number(actualRaw);
     const diff = differenceOf(line, draft[line.lineKey]);
-    if (diff != null) acc.diff += diff;
+    if (diff != null && diff < 0) acc.shortageQty += Math.abs(diff);
+    if (diff != null && diff > 0) acc.overageQty += diff;
+    const money = lineMoney(line, draft[line.lineKey]);
+    acc.shortageAmount += Number(money.shortage || 0);
+    acc.overageAmount += Number(money.overage || 0);
     return acc;
-  }, { opening: 0, received: 0, sold: 0, other: 0, expected: 0, actual: 0, diff: 0 });
+  }, { opening: 0, received: 0, sold: 0, other: 0, expected: 0, actual: 0, shortageQty: 0, overageQty: 0, shortageAmount: 0, overageAmount: 0 });
 
   if (view === 'count' && count) {
     return (
@@ -316,35 +385,36 @@ export default function StockCountPage() {
               {count.title || t('Full Stock Count')} · {inventoryLabel(count.inventoryType)} · {count.branchName || t('Branch')} · {formatWhen(count.startedAt)}
             </div>
             <div className="stock-count-sub">
-              {t('Counted by')} {count.initiatorName || '—'}
+              {t('Worked on by')} {peopleOnCount(count)}
+              {count.submittedByName ? ` · ${t('Submitted by')} ${count.submittedByName}` : ''}
               {count.directorApproverName ? ` · ${t('Director')} ${count.directorApproverName}` : ''}
               {count.managerApproverName ? ` · ${t('Manager')} ${count.managerApproverName}` : ''}
               {' · '}{saveState === 'saving' ? t('Saving…') : saveState === 'error' ? t('Not saved') : t('Saved')}
             </div>
           </div>
           <div className="stock-count-actions">
-            {count.status === 'paused' && (
+            {canWriteThis && count.status === 'paused' && (
               <button className="btn" type="button" disabled={!!busy} onClick={() => runAction('resume', () => stockCountsApi.resumeStockCount(count._id))}>{t('Continue')}</button>
             )}
-            {count.status === 'draft' && (
+            {canWriteThis && count.status === 'draft' && (
               <button className="btn" type="button" disabled={!!busy} onClick={() => runAction('pause', () => stockCountsApi.pauseStockCount(count._id))}>{t('Pause')}</button>
             )}
             <button className="btn" type="button" onClick={exportCsv}>{t('Export')}</button>
-            {['draft', 'paused'].includes(count.status) && (
+            {canWriteThis && ['draft', 'paused'].includes(count.status) && (
               <button className="btn btn-primary" type="button" disabled={!!busy} onClick={() => runAction('submit', () => stockCountsApi.submitStockCount(count._id, { allowPending: pendingSubmit }))}>
                 {pendingSubmit ? t('Submit counted lines') : t('Submit for Approval')}
               </button>
             )}
             {['pending_approval', 'pending_director'].includes(count.status) && canDirectorApprove && (
               <>
-                <button className="btn" type="button" disabled={!!busy} onClick={() => runAction('reject', () => stockCountsApi.rejectStockCount(count._id))}>{t('Reject')}</button>
-                <button className="btn btn-primary" type="button" disabled={!!busy} onClick={() => runAction('approve', () => stockCountsApi.approveStockCount(count._id))}>{t('Director Approve')}</button>
+                <button className="btn" type="button" disabled={!!busy} onClick={() => { setDecision('reject'); setRemark(''); }}>{t('Reject')}</button>
+                <button className="btn btn-primary" type="button" disabled={!!busy} onClick={() => { setDecision('approve'); setRemark(''); }}>{t('Director Approve')}</button>
               </>
             )}
             {count.status === 'pending_manager' && canFinishManager && (
               <>
-                <button className="btn" type="button" disabled={!!busy} onClick={() => runAction('reject', () => stockCountsApi.rejectStockCount(count._id))}>{t('Reject')}</button>
-                <button className="btn btn-primary" type="button" disabled={!!busy} onClick={() => runAction('approve', () => stockCountsApi.approveStockCount(count._id))}>{t('Manager Approve')}</button>
+                <button className="btn" type="button" disabled={!!busy} onClick={() => { setDecision('reject'); setRemark(''); }}>{t('Reject')}</button>
+                <button className="btn btn-primary" type="button" disabled={!!busy} onClick={() => { setDecision('approve'); setRemark(''); }}>{t('Manager Approve')}</button>
               </>
             )}
           </div>
@@ -367,9 +437,13 @@ export default function StockCountPage() {
               <span>{t(label)}</span>
             </button>
           ))}
-          <div className="stock-count-card tone-variance">
-            <span className="stock-count-card-value">{currency} {cards.variance.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
-            <span>{t('Net variance')}</span>
+          <div className="stock-count-card tone-red">
+            <span className="stock-count-card-value">{formatMoney(currency, cards.shortageValue)}</span>
+            <span>{t('Shortage amount')}</span>
+          </div>
+          <div className="stock-count-card tone-purple">
+            <span className="stock-count-card-value">{formatMoney(currency, cards.overageValue)}</span>
+            <span>{t('Overage amount')}</span>
           </div>
         </div>
         <div className="stock-count-toolbar">
@@ -402,6 +476,8 @@ export default function StockCountPage() {
                 <th>{t('Expected')}</th>
                 <th>{t('Actual')}</th>
                 <th>{t('Difference')}</th>
+                <th>{t('Shortage amount')}</th>
+                <th>{t('Overage amount')}</th>
                 <th>{t('Status')}</th>
               </tr>
             </thead>
@@ -409,13 +485,14 @@ export default function StockCountPage() {
               {visible.map((line, index) => {
                 const status = lineStatus(line, draft[line.lineKey]);
                 const diff = differenceOf(line, draft[line.lineKey]);
+                const money = lineMoney(line, draft[line.lineKey]);
                 const actualValue = draft[line.lineKey] !== undefined ? draft[line.lineKey] : (line.actualQty ?? '');
                 return (
                   <tr key={line.lineKey}>
                     <td>{(safePage - 1) * pageSize + index + 1}</td>
                     <td>
                       <div className="stock-count-product">{line.name}</div>
-                      <div className="stock-count-sku">{line.sku}{line.trackType === 'serialized' ? ' · IMEI' : ''}{line.batchNumber ? ` · ${line.batchNumber}` : ''}</div>
+                      <div className="stock-count-sku">{line.sku}{line.trackType === 'serialized' ? ' · IMEI' : ''}{line.batchNumber ? ` · ${line.batchNumber}` : ''}{line.countedByName ? ` · ${line.countedByName}` : ''}</div>
                     </td>
                     <td>{line.category || '—'}</td>
                     <td>{line.expiryDate ? formatDay(line.expiryDate) : '—'}</td>
@@ -434,12 +511,14 @@ export default function StockCountPage() {
                       />
                     </td>
                     <td className={diff == null ? '' : diff < 0 ? 'diff-down' : diff > 0 ? 'diff-up' : ''}>{diff == null ? '—' : (diff > 0 ? `+${diff}` : diff)}</td>
+                    <td className={money.shortage ? 'diff-down' : ''}>{money.shortage == null ? '—' : formatMoney(currency, money.shortage)}</td>
+                    <td className={money.overage ? 'diff-up' : ''}>{money.overage == null ? '—' : formatMoney(currency, money.overage)}</td>
                     <td><span className={`stock-count-status ${status}`}>{t(status === 'pending' ? 'Pending' : status === 'matched' ? 'Matched' : status === 'shortage' ? 'Shortage' : 'Overage')}</span></td>
                   </tr>
                 );
               })}
               {visible.length === 0 && (
-                <tr><td colSpan={12} className="stock-count-empty">{loading ? t('Loading…') : t('No products in this view')}</td></tr>
+                <tr><td colSpan={14} className="stock-count-empty">{loading ? t('Loading…') : t('No products in this view')}</td></tr>
               )}
             </tbody>
             <tfoot>
@@ -451,7 +530,12 @@ export default function StockCountPage() {
                 <td>{totals.other}</td>
                 <td>{totals.expected}</td>
                 <td>{totals.actual}</td>
-                <td className={totals.diff < 0 ? 'diff-down' : totals.diff > 0 ? 'diff-up' : ''}>{totals.diff}</td>
+                <td>
+                  <div className="diff-down">-{totals.shortageQty}</div>
+                  <div className="diff-up">+{totals.overageQty}</div>
+                </td>
+                <td className="diff-down">{formatMoney(currency, totals.shortageAmount)}</td>
+                <td className="diff-up">{formatMoney(currency, totals.overageAmount)}</td>
                 <td />
               </tr>
             </tfoot>
@@ -469,6 +553,19 @@ export default function StockCountPage() {
           <span>{safePage} / {pageCount}</span>
           <button className="btn" type="button" disabled={safePage >= pageCount} onClick={() => setPage(safePage + 1)}>{t('Next')}</button>
         </div>
+        {decision && (
+          <div className="stock-count-remark">
+            <form onSubmit={(event) => { event.preventDefault(); confirmDecision(); }}>
+              <strong>{decision === 'reject' ? t('Reject stock count') : t('Approve stock count')}</strong>
+              <p>{t('A remark is required. It is saved with this decision.')}</p>
+              <textarea value={remark} onChange={(event) => setRemark(event.target.value)} placeholder={t('Enter the remark')} autoFocus />
+              <div className="stock-count-actions">
+                <button className="btn" type="button" onClick={() => setDecision('')}>{t('Cancel')}</button>
+                <button className="btn btn-primary" type="submit" disabled={!!busy || !remark.trim()}>{t('Confirm')}</button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
     );
   }
@@ -497,7 +594,7 @@ export default function StockCountPage() {
             {t('Branch')}
             <select value={branchId} onChange={(event) => setBranchId(event.target.value)}>
               <option value="">{t('Select branch')}</option>
-              {branches.map((branch) => (
+              {countableBranches.map((branch) => (
                 <option key={branch.id} value={branch.id}>{branch.name} · {inventoryLabel(branch.branchType)}</option>
               ))}
             </select>
@@ -505,6 +602,7 @@ export default function StockCountPage() {
           <button className="btn btn-primary" type="button" disabled={!branchId || busy === 'start'} onClick={startCount}>
             {busy === 'start' ? t('Starting…') : t('Start count')}
           </button>
+          {countableBranches.length === 0 && <span>{t('You can only count the branches and departments assigned to you.')}</span>}
         </div>
       )}
       {view !== 'history' && openRows.length > 0 && (
@@ -514,7 +612,7 @@ export default function StockCountPage() {
             <button key={row._id} type="button" className="stock-count-history-row" onClick={() => openCount(row._id)}>
               <div>
                 <strong>{row.number}</strong>
-                <span>{row.branchName} · {inventoryLabel(row.inventoryType)} · {formatWhen(row.startedAt)}</span>
+                <span>{row.branchName} · {inventoryLabel(row.inventoryType)} · {formatWhen(row.startedAt)} · {t('Worked on by')} {peopleOnCount(row)}</span>
               </div>
               <span className={`stock-count-pill status-${row.status}`}>{t(statusLabel(row.status))}</span>
             </button>
@@ -535,7 +633,10 @@ export default function StockCountPage() {
                   {row.managerApproverName ? ` · ${t('Manager')} ${row.managerApproverName}` : ''}
                 </span>
                 <span>
-                  {t('Matched')} {row.summary?.matched || 0} · {t('Shortages')} {row.summary?.shortages || 0} · {t('Overages')} {row.summary?.overages || 0}
+                  {t('Worked on by')} {peopleOnCount(row)}
+                  {row.submittedByName ? ` · ${t('Submitted by')} ${row.submittedByName}` : ''}
+                  {' · '}{t('Shortages')} {row.summary?.shortages || 0} ({formatMoney(currency, row.summary?.shortageValue || 0)})
+                  {' · '}{t('Overages')} {row.summary?.overages || 0} ({formatMoney(currency, row.summary?.overageValue || 0)})
                 </span>
               </div>
               <span className={`stock-count-pill status-${row.status}`}>{t(statusLabel(row.status))}</span>

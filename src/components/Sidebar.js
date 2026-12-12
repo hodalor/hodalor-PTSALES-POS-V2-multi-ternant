@@ -1,7 +1,7 @@
 import { NavLink, useLocation } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { isFeatureEnabled } from '../utils/featureFlags';
+import { isFeatureEnabled, isGrantFeatureEnabled } from '../utils/featureFlags';
 import { listCreditSales } from '../api/credits';
 import { listApprovals } from '../api/approvals';
 import { listOperations } from '../api/wholesale';
@@ -81,7 +81,7 @@ function Sidebar({ collapsed, onNavigate }) {
   const can = useCallback((list, grant) => {
     if (!Array.isArray(list) || list.length === 0) return true;
     if (rl === 'superadmin') return true;
-    const grantFeatureEnabled = (g) => settings?.featureFlags?.[`grants.${String(g || '')}`] !== false;
+    const grantFeatureEnabled = (g) => isGrantFeatureEnabled(settings, g);
     if (grant) {
       const requested = Array.isArray(grant) ? grant : [grant];
       if (!requested.some(grantFeatureEnabled)) return false;
@@ -418,11 +418,13 @@ function Sidebar({ collapsed, onNavigate }) {
             <svg viewBox="0 0 24 24" fill="none"><path d="M5 6h14v12H5z" stroke="currentColor" strokeWidth="2"/><path d="M8 10h8M8 14h5" stroke="currentColor" strokeWidth="2"/></svg>
             <span className="sidebar-text">{t('Serialized Inventory')}</span>
           </NavLink>
+        </>
+        )}
+        {isFeatureEnabled(settings, 'modules.inventory') && can(['SuperAdmin'], ['view_retail_stock_count', 'view_distribution_stock_count', 'view_warehouse_stock_count', 'approve_retail_stock_count_director', 'approve_retail_stock_count_manager', 'approve_distribution_stock_count_director', 'approve_distribution_stock_count_manager', 'approve_warehouse_stock_count_director', 'approve_warehouse_stock_count_manager']) && (
           <NavLink to="/stock-count" className="sidebar-link" title={t('Stock Count')}>
             <svg viewBox="0 0 24 24" fill="none"><path d="M4 5h16v14H4z" stroke="currentColor" strokeWidth="2"/><path d="M8 9h8M8 13h5" stroke="currentColor" strokeWidth="2"/><path d="M16 15l2 2 3-3" stroke="currentColor" strokeWidth="2"/></svg>
             <span className="sidebar-text">{t('Stock Count')}</span>
           </NavLink>
-        </>
         )}
         {isFeatureEnabled(settings, 'modules.labels') && can(['Admin','Manager','Inventory Staff','SuperAdmin'],['view_labels','see_labels']) && (
         <NavLink to="/labels" className="sidebar-link" title={t('Labels')}>

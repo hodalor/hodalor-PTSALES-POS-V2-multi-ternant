@@ -1,6 +1,6 @@
 import { useSelector } from 'react-redux';
 import { Navigate, useLocation } from 'react-router-dom';
-import { isFeatureEnabled } from '../utils/featureFlags';
+import { isFeatureEnabled, isGrantFeatureEnabled } from '../utils/featureFlags';
 import { useAppLanguage } from '../utils/localization';
 import { resolveDefaultRoute } from '../utils/defaultRoute';
 
@@ -60,10 +60,7 @@ function ProtectedRoute({ roles, grant, feature, children }) {
   if (!isSuper && feature && !isFeatureEnabled(settings, feature)) {
     return <Navigate to={fallbackRoute} replace />;
   }
-  const grantFeatureEnabled = (g) => {
-    const key = `grants.${String(g || '')}`;
-    return settings?.featureFlags?.[key] !== false;
-  };
+  const grantFeatureEnabled = (g) => isGrantFeatureEnabled(settings, g);
   if (!isSuper && grant) {
     const requested = Array.isArray(grant) ? grant : [grant];
     if (!requested.some(grantFeatureEnabled)) {
