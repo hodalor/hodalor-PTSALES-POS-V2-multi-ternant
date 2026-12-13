@@ -16,6 +16,7 @@ import { createDpoRenewalPayment, createPayPalRenewalPayment, createPaystackRene
 import { getPaymentManagementConfig } from '../utils/paymentManagement.js';
 import { formatValidationError, validateEnforced } from '../validation/logOnlyValidation.js';
 import { renewalStartSchema } from '../validation/schemas.js';
+import { createSelfOnboardTenant, getSelfOnboardSettings, SelfOnboardError } from '../utils/selfOnboard.js';
 
 const r = Router();
 const tenantMetaCache = new Map();
@@ -374,4 +375,67 @@ r.patch('/me', requireAuth, async (req, res) => {
       preferredLanguage: normalizeLanguage(u.preferredLanguage)
     }
   });
+});
+
+const selfOnboardHits = new Map();
+
+function selfOnboardLimited(ip) {
+  const now = Date.now();
+  const recent = (selfOnboardHits.get(ip) || []).filter((stamp) => now - stamp < 60 * 60 * 1000);
+  if (recent.length >= 20) {
+    selfOnboardHits.set(ip, recent);
+    return true;
+  }
+  recent.push(now);
+  selfOnboardHits.set(ip, recent);
+  return false;
+}
+
+r.get('/self-onboard-info', async (_req, res) => {
+  try {
+    const master = await getMasterConnection();
+    const settings = await getSelfOnboardSettings(master);
+    res.json({ ...settings, tenantExample: 'ama-shop', usernameExample: 'ama.admin' });
+  } catch {
+    res.json({ defaultTrialDays: 7, tenantExample: 'ama-shop', usernameExample: 'ama.admin' });
+  }
+});
+
+r.post('/self-onboard', async (req, res) => {
+  const body = req.body && typeof req.body === 'object' ? req.body : {};
+  const adminPin = String(body.adminPin || '');
+  const idToken = String(body.idToken || '');
+  const googleAccessToken = String(body.googleAccessToken || '');
+  const googleIdToken = String(body.googleIdToken || '');
+  delete body.adminPin;
+  delete body.idToken;
+  delete body.googleAccessToken;
+  delete body.googleIdToken;
+  const ip = String(req.headers['x-forwarded-for'] || req.ip || 'unknown').split(',')[0].trim() || 'unknown';
+  if (selfOnboardLimited(ip)) {
+    return res.status(429).json({ error: 'Too many signup attempts. Try again in a little while.' });
+  }
+  try {
+    const master = await getMasterConnection();
+    const account = await createSelfOnboardTenant(master, {
+      idToken,
+      googleAccessToken,
+      googleIdToken,
+      businessName: body.businessName,
+      adminName: body.adminName,
+      tenantId: body.tenantId,
+      adminUsername: body.adminUsername,
+      adminPin
+    });
+    res.json(account);
+  } catch (error) {
+    if (error instanceof SelfOnboardError) {
+      return res.status(error.status || 400).json({
+        error: error.message,
+        code: error.code || '',
+        tenantId: error.tenantId || ''
+      });
+    }
+    res.status(500).json({ error: 'Could not create the account. Please try again.' });
+  }
 });

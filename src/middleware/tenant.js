@@ -16,6 +16,11 @@ export async function tenantContext(req, res, next) {
     if (String(req.path || '') === '/health') {
       return next();
     }
+    if (req.path === '/api/auth/self-onboard' || req.path === '/api/auth/self-onboard-info') {
+      req.tenantId = 'master';
+      req.db = await getMasterConnection();
+      return next();
+    }
     const requestedTenantId = readTenantId(req);
     const tenantId = await resolveStoredTenantId(requestedTenantId);
     if (tenantId.toLowerCase() !== 'master') {

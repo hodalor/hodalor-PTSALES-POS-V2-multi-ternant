@@ -66,7 +66,16 @@ const TenantSchema = new mongoose.Schema({
   additionalProductRateOverride: { type: Number, default: null },
   additionalUserSlots: { type: Number, default: 0 },
   additionalBranchSlots: { type: Number, default: 0 },
-  additionalProductSlots: { type: Number, default: 0 }
+  additionalProductSlots: { type: Number, default: 0 },
+  signupSource: { type: String, default: '' },
+  signupMethod: { type: String, default: '' },
+  signupPhone: { type: String, default: '' },
+  signupPhoneKey: { type: String, default: '' },
+  signupEmail: { type: String, default: '' },
+  signupAdminName: { type: String, default: '' },
+  signupUsername: { type: String, default: '' },
+  signupAuthUid: { type: String, default: '' },
+  trialStartedAt: { type: Date, default: null }
 }, { timestamps: true });
 
 export function modelFor(conn) {

@@ -18,6 +18,7 @@ import { modelFor as TenantSessionModelFor } from '../models/TenantSession.js';
 import { archiveLiveDocument } from '../utils/superBin.js';
 import { formatValidationError, validateEnforced } from '../validation/logOnlyValidation.js';
 import { limitUpgradeStartSchema } from '../validation/schemas.js';
+import { getSelfOnboardSettings, saveSelfOnboardSettings } from '../utils/selfOnboard.js';
 
 const r = Router();
 r.use(requireAuth);
@@ -326,6 +327,16 @@ r.patch('/limits', requireSuperAdmin, async (req, res) => {
   const defaults = normalizeLimitDefaults(req.body || {});
   const saved = await saveTenantLimitDefaults(master, defaults);
   res.json(saved);
+});
+
+r.get('/self-onboard-settings', requireSuperAdmin, async (_req, res) => {
+  const master = await getMasterConnection();
+  res.json(await getSelfOnboardSettings(master));
+});
+
+r.patch('/self-onboard-settings', requireSuperAdmin, async (req, res) => {
+  const master = await getMasterConnection();
+  res.json(await saveSelfOnboardSettings(master, req.body || {}));
 });
 
 r.post('/', requireSuperAdmin, async (req, res) => {
