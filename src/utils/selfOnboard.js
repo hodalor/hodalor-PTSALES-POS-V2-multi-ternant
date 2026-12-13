@@ -3,7 +3,7 @@ import { modelFor as TenantModelFor } from '../models/Tenant.js';
 import { modelFor as UserModelFor } from '../models/User.js';
 import { modelFor as BranchModelFor } from '../models/Branch.js';
 import { modelFor as SettingsModelFor } from '../models/Settings.js';
-import { ALL_FEATURES, featureFlagsFromEnabled, normalizeFeatureList } from '../config/tenantAccess.js';
+import { ALL_FEATURES, TENANT_GRANT_KEYS, featureFlagsFromEnabled, filterGrantsByFeatureFlags, normalizeFeatureList } from '../config/tenantAccess.js';
 import { getTenantConnection, getTenantDbName } from '../config/tenancy.js';
 import { hashPin } from './pin.js';
 import { buildRenewalHistoryEntry, ensureTenantActivationCode, normalizeSubscriptionAmount } from './tenantActivation.js';
@@ -143,13 +143,16 @@ async function bootstrapTenant(tenantId, payload) {
     { $setOnInsert: { id: 'main', name: 'Main Branch', code: 'MAIN', branchType: 'retail' } },
     { upsert: true }
   );
+  const featureFlags = featureFlagsFromEnabled(payload.features);
+  const adminGrants = filterGrantsByFeatureFlags(TENANT_GRANT_KEYS, featureFlags);
   await Settings.findOneAndUpdate(
     { key: 'default' },
     {
       key: 'default',
       data: {
         clientAppName: payload.businessName,
-        featureFlags: featureFlagsFromEnabled(payload.features),
+        featureFlags,
+        userGrants: { [payload.adminUsername]: adminGrants },
         subscriptionPlan: 'enterprise',
         subscriptionExpiresAt: payload.subscriptionExpiresAt,
         subscriptionPermanent: false,
