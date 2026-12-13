@@ -18,6 +18,7 @@ import { useAppLanguage } from '../utils/localization';
 import { getBranchStock, getTotalStock } from '../utils/branchStock';
 import { getProductBrand, getProductSearchText } from '../utils/productSearch';
 import { describePackStock } from '../utils/packs';
+import { stockCostValue } from '../utils/costLots';
 
 function branchTypeBadgeStyle(branchType = 'retail') {
   const kind = String(branchType || 'retail').toLowerCase();
@@ -209,7 +210,20 @@ function InventoryPage() {
   const summary = useMemo(() => {
     const stockTotals = rows.map((p) => getStockForProduct(p, branchId));
     const totalStock = stockTotals.reduce((sum, qty) => sum + (Number(qty) || 0), 0);
-    const totalCost = rows.reduce((sum, p) => sum + ((Number(p.costPrice || 0) || 0) * getStockForProduct(p, branchId)), 0);
+    const costOf = (p, inventoryType, qty) => stockCostValue(p, {
+      branchId,
+      inventoryType,
+      qty,
+      fallbackUnitCost: p.costPrice
+    }).value;
+    const totalCost = rows.reduce((sum, p) => {
+      if (isCombinedInventoryView) {
+        return sum + COMBINED_INVENTORY_TYPES.reduce((typeSum, inventoryType) => (
+          typeSum + costOf(p, inventoryType, getStockForProductByType(p, branchId, inventoryType))
+        ), 0);
+      }
+      return sum + costOf(p, viewInventoryType, getStockForProduct(p, branchId));
+    }, 0);
     const expectedRevenue = rows.reduce((sum, p) => {
       if (isCombinedInventoryView) {
         return sum + COMBINED_INVENTORY_TYPES.reduce((typeSum, inventoryType) => (
@@ -222,13 +236,13 @@ function InventoryPage() {
       if (isCombinedInventoryView) {
         return sum + COMBINED_INVENTORY_TYPES.reduce((typeSum, inventoryType) => {
           const qty = getStockForProductByType(p, branchId, inventoryType);
-          const margin = Math.max(0, getExpectedUnitRevenueByType(p, inventoryType) - Number(p.costPrice || 0));
-          return typeSum + (margin * qty);
+          const revenue = getExpectedUnitRevenueByType(p, inventoryType) * qty;
+          return typeSum + Math.max(0, revenue - costOf(p, inventoryType, qty));
         }, 0);
       }
       const qty = getStockForProduct(p, branchId);
-      const margin = Math.max(0, getExpectedUnitRevenueByType(p, viewInventoryType) - Number(p.costPrice || 0));
-      return sum + (margin * qty);
+      const revenue = getExpectedUnitRevenueByType(p, viewInventoryType) * qty;
+      return sum + Math.max(0, revenue - costOf(p, viewInventoryType, qty));
     }, 0);
     return {
       categories: new Set(rows.map((p) => String(p.category || 'Uncategorized'))).size,
@@ -282,7 +296,12 @@ function InventoryPage() {
         inventoryType: inventoryTypeLabel,
         priceTier: inventoryPriceTierLabel,
         stock: getEntityStock(product, branchId),
-        costPrice: Number(product.costPrice || 0),
+        costPrice: stockCostValue(product, {
+          branchId,
+          inventoryType: viewInventoryType === 'all' ? 'all' : viewInventoryType,
+          qty: getEntityStock(product, branchId),
+          fallbackUnitCost: product.costPrice
+        }).unitCost,
         salePrice: isCombinedInventoryView ? formatCombinedPriceDisplay(product) : getEntitySalePriceByType(product, null, viewInventoryType),
         lowStock: Number(product.lowStock ?? 0)
       };
@@ -294,6 +313,13 @@ function InventoryPage() {
         sku: variant.sku || product.sku || '',
         barcode: variant.barcode || product.barcode || '',
         stock: getEntityStock({ ...variant, productId: product.id || product._id || '', variantId: variant.id || '', parentTrackType: product.trackType }, branchId),
+        costPrice: stockCostValue(product, {
+          branchId,
+          inventoryType: viewInventoryType === 'all' ? 'all' : viewInventoryType,
+          variantId: variant.id || '',
+          qty: getEntityStock({ ...variant, productId: product.id || product._id || '', variantId: variant.id || '', parentTrackType: product.trackType }, branchId),
+          fallbackUnitCost: variant.costPrice != null ? variant.costPrice : product.costPrice
+        }).unitCost,
         salePrice: isCombinedInventoryView ? formatCombinedPriceDisplay({ ...product, ...variant }) : getEntitySalePriceByType(variant, product, viewInventoryType)
       }));
       return [productRow, ...variantRows];
@@ -628,9 +654,14 @@ function InventoryPage() {
                         <button className="btn" onClick={() => setOpenVariantsFor(o => o === p.id ? null : p.id)}>Variants</button>
                       ) : (
                         <div style={{ display: 'grid', gap: 4 }}>
-                          {describePackStock(cur, p.packs) ? (
-                            <div style={{ color: '#334155', fontSize: 12, fontWeight: 700 }}>{describePackStock(cur, p.packs)}</div>
+                          {describePackStock(cur, p.packs, p.baseUnitName || 'piece') ? (
+                            <div style={{ color: '#334155', fontSize: 12, fontWeight: 700 }}>{describePackStock(cur, p.packs, p.baseUnitName || 'piece')}</div>
                           ) : null}
+                          {(() => {
+                            const cost = stockCostValue(p, { branchId, inventoryType: viewInventoryType === 'all' ? 'all' : viewInventoryType, qty: cur, fallbackUnitCost: p.costPrice });
+                            if (!cost.mixed || cur <= 0) return null;
+                            return <div style={{ color: '#64748b', fontSize: 12 }}>{t('Cost')} {formatCurrency(cost.min, settings)} – {formatCurrency(cost.max, settings)}</div>;
+                          })()}
                           <input
                             className="input"
                             type="number"

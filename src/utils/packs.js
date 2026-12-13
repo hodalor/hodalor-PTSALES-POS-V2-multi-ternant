@@ -56,7 +56,14 @@ export function resolvePackRows(rows = []) {
   return { packs };
 }
 
-export function describePackStock(pieceCount, packs = []) {
+function unitLabel(name, count) {
+  const raw = String(name || '').trim() || 'piece';
+  if (Math.abs(Number(count)) === 1) return raw;
+  if (/s$/i.test(raw)) return raw;
+  return `${raw}s`;
+}
+
+export function describePackStock(pieceCount, packs = [], unitName = 'piece') {
   const pieces = Math.max(0, Math.floor(Number(pieceCount) || 0));
   const usable = (Array.isArray(packs) ? packs : [])
     .map((pack) => ({
@@ -73,7 +80,7 @@ export function describePackStock(pieceCount, packs = []) {
     if (whole > 0) parts.push(`${whole} ${pack.name}`);
     left %= pack.quantity;
   }
-  if (left > 0) parts.push(`${left} ${left === 1 ? 'piece' : 'pieces'}`);
-  if (parts.length === 0) return '0 pieces';
+  if (left > 0) parts.push(`${left} ${unitLabel(unitName, left)}`);
+  if (parts.length === 0) return `0 ${unitLabel(unitName, 0)}`;
   return parts.join(' + ');
 }

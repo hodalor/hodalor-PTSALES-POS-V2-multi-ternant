@@ -377,6 +377,7 @@ function ProductsPage() {
   const [shoeSize, setShoeSize] = useState('');
   const [attrs, setAttrs] = useState([{ key: '', value: '' }]);
   const [packs, setPacks] = useState([{ name: '', quantity: '' }]);
+  const [baseUnitName, setBaseUnitName] = useState('');
   const [variants, setVariants] = useState([createVariantDraft()]);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [pricingOpen, setPricingOpen] = useState(false);
@@ -417,7 +418,8 @@ function ProductsPage() {
   const openingPack = openingPacks.find((pack) => pack.name === initialStockUnit) || null;
   const openingFactor = openingPack ? Math.max(1, Math.floor(Number(openingPack.quantity) || 1)) : 1;
   const openingPieces = Math.abs(Number(initialStock) || 0) * openingFactor;
-  const editPackBreakdown = packsSupported ? describePackStock(editStockQty, openingPacks) : '';
+  const smallestUnitName = String(baseUnitName || '').trim();
+  const editPackBreakdown = packsSupported ? describePackStock(editStockQty, openingPacks, smallestUnitName || 'piece') : '';
   useEffect(() => {
     if (initialStockUnit && !openingPacks.some((pack) => pack.name === initialStockUnit)) {
       setInitialStockUnit('');
@@ -598,6 +600,7 @@ function ProductsPage() {
     setSizeLabel(''); setShoeSize('');
     setAttrs([{ key: '', value: '' }]);
     setPacks([{ name: '', quantity: '' }]);
+    setBaseUnitName('');
     setVariants([createVariantDraft()]);
     setAdvancedOpen(false);
     setPricingOpen(false);
@@ -661,6 +664,7 @@ function ProductsPage() {
     setUnitsOpen(hasUnits);
     setAttrsOpen(hasAttrs);
     setAttrs(hasAttrs ? p.attributes.map(a => ({ key: a.key, value: a.value })) : [{ key: '', value: '' }]);
+    setBaseUnitName(p.baseUnitName || '');
     setPacks(hasPacks ? p.packs.map(pk => ({
       name: pk.name,
       quantity: String(pk.containsName ? (pk.containsCount || pk.quantity) : pk.quantity),
@@ -1000,6 +1004,7 @@ function ProductsPage() {
                 sizeLabel: unitKind === 'size' ? sizeLabel.trim() : '',
                 shoeSize: unitKind === 'shoe' ? shoeSize.trim() : '',
                 attributes: cleanAttrs,
+                baseUnitName: productShape === 'quantity' ? smallestUnitName : '',
                 packs: productShape === 'quantity' ? (resolvedPacks.packs || []) : [],
                 variants: productShape === 'quantity' ? [] : (variants || []).filter(v => v.label).map(v => {
                   const stockMaps = trackType === 'serialized'
@@ -1176,6 +1181,7 @@ function ProductsPage() {
             sizeLabel: unitKind === 'size' ? sizeLabel.trim() : '',
             shoeSize: unitKind === 'shoe' ? shoeSize.trim() : '',
             attributes: cleanAttrs,
+            baseUnitName: productShape === 'quantity' ? smallestUnitName : '',
             packs: productShape === 'quantity' ? (resolvedPacks.packs || []) : [],
             variants: variantsLocal
         };
@@ -1936,7 +1942,7 @@ function ProductsPage() {
                           <select className="select" value={initialStockUnit} onChange={(e) => setInitialStockUnit(e.target.value)} style={{ display: 'block', width: '100%' }}>
                             <option value="">{t('Individual pieces')}</option>
                             {openingPacks.map((pack) => (
-                              <option key={pack.name} value={pack.name}>{pack.name} ({pack.quantity} {t('pieces')})</option>
+                              <option key={pack.name} value={pack.name}>{pack.name} ({pack.quantity} {smallestUnitName || t('pieces')})</option>
                             ))}
                           </select>
                         </div>
@@ -1945,9 +1951,9 @@ function ProductsPage() {
                         <label className="label">{openingPack ? `${t('How many')} ${openingPack.name}` : `${t('Initial Stock')} (${currentBranchLabel})`}</label>
                         <input className="input" type="number" min="0" value={initialStock} onChange={e => setInitialStock(Number(e.target.value))} style={{ display: 'block', width: '100%' }} />
                         {openingPack && Number(initialStock) > 0 ? (
-                          <div style={{ marginTop: 4, color: '#0f172a', fontSize: 12, fontWeight: 700 }}>{Number(initialStock)} {openingPack.name} = {openingPieces} {t('pieces')}</div>
+                          <div style={{ marginTop: 4, color: '#0f172a', fontSize: 12, fontWeight: 700 }}>{Number(initialStock)} {openingPack.name} = {openingPieces} {smallestUnitName || t('pieces')}</div>
                         ) : (
-                          <div style={{ marginTop: 4, color: '#64748b', fontSize: 12 }}>{openingPacks.length > 0 ? t('Use Count opening stock as to enter cartons, packs, or pieces.') : t('This number is individual pieces. Add a pack below if it arrives in cartons.')}</div>
+                          <div style={{ marginTop: 4, color: '#64748b', fontSize: 12 }}>{openingPacks.length > 0 ? t('Enter the count in strips, packs, or cartons. The system turns that into the smallest unit.') : t('This number is the smallest unit. Add a strip, pack, or carton below if it arrives in a larger unit.')}</div>
                         )}
                       </div>
                     </>
@@ -2091,11 +2097,12 @@ function ProductsPage() {
 
             {packsSupported && (
             <section className="product-form-section">
-              <div className="product-form-title">{t('Packs and cartons')}</div>
+              <div className="product-form-title">{t('Pack sizes')}</div>
               <div style={{ display: 'grid', gap: 8 }}>
                       <div className="section-note">
-                        {t('Say what is inside. A Pack can be 12 pieces. A Carton can be 10 Packs. The system counts the pieces, so you do not multiply them yourself. Inventory stays in pieces. A full pack stays whole until one piece is sold out of it.')}
+                        {t('Name the smallest unit, then name each larger one. A tablet can sit in a strip of 10, a strip in a pack, and a pack in a carton. Cotton can be a roll inside a pack. Use the names this shop uses. Stock is counted in the smallest unit, and a full pack stays whole until one unit is sold out of it.')}
                       </div>
+                      <input className="input" placeholder={t('Smallest unit (e.g. Tablet)')} value={baseUnitName} onChange={e => setBaseUnitName(e.target.value)} />
                       {packs.map((row, idx) => {
                         const otherPacks = packs.filter((item, itemIndex) => itemIndex !== idx && String(item.name || '').trim());
                         const saved = (resolvePackRows(packs).packs || []).find((item) => item.name === String(row.name || '').trim());
@@ -2104,7 +2111,7 @@ function ProductsPage() {
                         return (
                         <div key={idx} style={{ display: 'grid', gap: 6 }}>
                           <div style={{ display: 'grid', gridTemplateColumns: '1fr 170px 130px auto', gap: 8 }}>
-                            <input className="input" placeholder={t('Name (e.g. Carton)')} value={row.name} onChange={e => {
+                            <input className="input" placeholder={t('Name (e.g. Strip, Pack, Carton)')} value={row.name} onChange={e => {
                               const v = e.target.value;
                               setPacks(prev => prev.map((r, i) => i === idx ? { ...r, name: v } : r));
                             }} />
@@ -2112,7 +2119,7 @@ function ProductsPage() {
                               const v = e.target.value;
                               setPacks(prev => prev.map((r, i) => i === idx ? { ...r, containsName: v } : r));
                             }}>
-                              <option value="">{t('Pieces')}</option>
+                              <option value="">{smallestUnitName || t('Pieces')}</option>
                               {otherPacks.map((item) => (
                                 <option key={item.name} value={item.name}>{t('Made of')} {item.name}</option>
                               ))}
@@ -2129,7 +2136,7 @@ function ProductsPage() {
                               setPacks(prev => prev.map((r, i) => i === idx ? { ...r, price: v } : r));
                             }} />
                             <div style={{ color: '#334155', fontSize: 12, fontWeight: 700 }}>
-                              {piecePreview > 0 ? `${entered} ${row.containsName} = ${piecePreview} ${t('pieces')}. ` : ''}
+                              {piecePreview > 0 ? `${entered} ${row.containsName} = ${piecePreview} ${smallestUnitName || t('pieces')}. ` : ''}
                               {Number(row.price) > 0
                                 ? t('This price is charged for one full pack. Stock still removes every piece inside it.')
                                 : t('Leave the price empty to charge the piece price times the pieces inside.')}
@@ -2346,7 +2353,7 @@ function ProductsPage() {
                       </label>
                       <label>
                         <div className="label" style={{ color: '#cbd5e1' }}>{t('Cost Price (per unit)')}</div>
-                        <div className="section-note" style={{ marginTop: 4 }}>{t('Your purchase price (capital). Used to calculate profit. It must not be greater than the selling price.')}</div>
+                        <div className="section-note" style={{ marginTop: 4 }}>{t('Cost of one smallest unit for stock that is already here. A later purchase, or a transfer from another shop, keeps its own cost and does not change this stock.')}</div>
                         <input className="input" type="number" min="0" step="0.01" placeholder={t('e.g. 10.00')} value={costPrice} onChange={e => setCostPrice(e.target.value)} />
                       </label>
                       <label>
