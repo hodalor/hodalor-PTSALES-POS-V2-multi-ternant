@@ -49,7 +49,6 @@ export default function OnboardPage() {
   const [confirmation, setConfirmation] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
   const [identity, setIdentity] = useState(null);
   const [form, setForm] = useState({
     businessName: '',
@@ -128,7 +127,6 @@ export default function OnboardPage() {
         phone: credential.user.phoneNumber || phoneInput,
         method: current?.googleIdToken ? 'google' : 'phone'
       }));
-      setNotice('');
       setStep('details');
     } catch (caught) {
       setError(firebaseMessage(caught));
@@ -140,7 +138,6 @@ export default function OnboardPage() {
   async function continueWithGoogle() {
     setBusy(true);
     setError('');
-    setNotice('');
     const provider = new GoogleAuthProvider();
     provider.addScope('https://www.googleapis.com/auth/user.phonenumbers.read');
     provider.setCustomParameters({ prompt: 'select_account' });
@@ -157,15 +154,10 @@ export default function OnboardPage() {
         adminName: result.user.displayName || '',
         phone,
         method: 'google',
-        idToken: phone ? googleIdToken : ''
+        idToken: googleIdToken
       };
       setIdentity(next);
       if (next.adminName) setField('adminName', next.adminName);
-      if (!phone) {
-        setNotice('Google did not share a phone number. Verify the mobile number so we can follow up.');
-        setStep('phone');
-        return;
-      }
       setStep('details');
     } catch (caught) {
       setError(firebaseMessage(caught));
@@ -225,11 +217,6 @@ export default function OnboardPage() {
         })
       });
       const data = await response.json().catch(() => ({}));
-      if (response.status === 422 && data.code === 'phone_required') {
-        setNotice(data.error || 'Verify your phone number to continue.');
-        setStep('phone');
-        return;
-      }
       if (!response.ok) {
         if (data.tenantId) {
           setError(`${data.error} Tenant ID: ${data.tenantId}`);
@@ -260,11 +247,10 @@ export default function OnboardPage() {
           <p className="eyebrow">Free account</p>
           <h1>Open your till for {trialDays} days.</h1>
           <p className="lede">
-            Verify a phone number, name the business, and choose the tenant ID, username, and PIN you will use at the till.
+            Sign in with your phone or Google, then name the business and choose the tenant ID, username, and PIN you will use at the till.
           </p>
 
           {error ? <p className="onboard-alert">{error}</p> : null}
-          {notice ? <p className="onboard-note">{notice}</p> : null}
 
           {step === 'choose' ? (
             <div className="onboard-choices">
@@ -274,7 +260,7 @@ export default function OnboardPage() {
               <button className="btn btn-ghost" type="button" disabled={busy} onClick={continueWithGoogle}>
                 {busy ? 'Opening Google…' : 'Continue with Google'}
               </button>
-              <p className="onboard-help">Phone verification comes first. Google sign-in still needs a phone number for follow-up.</p>
+              <p className="onboard-help">Phone sign-in checks the number with a code. Google goes straight to the form. If Google shares a mobile number, we save it on the account for follow-up.</p>
             </div>
           ) : null}
 
@@ -321,8 +307,9 @@ export default function OnboardPage() {
           {step === 'details' ? (
             <form className="onboard-form" onSubmit={createAccount}>
               <p className="onboard-verified">
-                {identity?.phone ? `Phone verified: ${identity.phone}` : 'Signed in'}
-                {identity?.email ? ` · ${identity.email}` : ''}
+                {identity?.method === 'google'
+                  ? `Signed in with Google${identity.email ? `: ${identity.email}` : ''}${identity.phone ? ` · ${identity.phone}` : ''}`
+                  : `Phone verified: ${identity?.phone || ''}`}
               </p>
               <label>
                 Business name
@@ -392,7 +379,8 @@ export default function OnboardPage() {
               <dl>
                 <div><dt>Tenant ID</dt><dd>{account.tenantId}</dd></div>
                 <div><dt>Username</dt><dd>{account.adminUsername}</dd></div>
-                <div><dt>Phone</dt><dd>{account.phone}</dd></div>
+                {account.email ? <div><dt>Email</dt><dd>{account.email}</dd></div> : null}
+                {account.phone ? <div><dt>Phone</dt><dd>{account.phone}</dd></div> : null}
               </dl>
               <p className="onboard-help">At login, enter the tenant ID, the username, and the PIN you just chose.</p>
               <a className="btn btn-login" href={LOGIN_URL}>Log in to BYZNOVA</a>
