@@ -322,6 +322,6 @@ export async function createSelfOnboardTenant(masterConn, input = {}) {
     trialStartedAt,
     trialEndsAt: subscriptionExpiresAt,
     trialDays: settings.defaultTrialDays,
-    loginUrl: 'https://byznova.com/login'
+    loginUrl: 'https://pos.byznova.com/login'
   };
 }
