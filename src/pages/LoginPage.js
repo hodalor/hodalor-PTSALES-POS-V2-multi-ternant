@@ -682,6 +682,7 @@ function LoginPage() {
             <form onSubmit={handleSubmit} className="login-form">
               <label className="login-field">
                 <input placeholder={t('tenant id')} value={tenantId} onChange={e => setTenantId(e.target.value)} />
+                <span className="login-field-hint">{t('Example: ama-shop')}</span>
               </label>
               <label className="login-field">
                 <input placeholder={t('username')} value={name} onChange={e => setName(e.target.value)} />

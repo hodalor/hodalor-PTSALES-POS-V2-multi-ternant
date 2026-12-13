@@ -1490,6 +1490,11 @@ html, body, #root {
   display: grid;
   gap: 6px;
 }
+.login-field-hint {
+  color: #64748b;
+  font-size: 12px;
+  line-height: 1.4;
+}
 .login-form input {
   box-sizing: border-box;
   width: 100%;

@@ -83,6 +83,10 @@ function TenantsPage() {
   const toast = useToast();
   const settings = useSelector((s) => s.settings);
   const [activeTab, setActiveTab] = useState('tenants');
+  const [directorySource, setDirectorySource] = useState('all');
+  const [trialDays, setTrialDays] = useState(7);
+  const [savingTrialDays, setSavingTrialDays] = useState(false);
+  const [selfQuery, setSelfQuery] = useState('');
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -175,7 +179,9 @@ function TenantsPage() {
     setLoading(true);
     try {
       const [tenantRows, defaults, paymentData, subscriptionData] = await Promise.all([tenantsApi.list(), tenantsApi.getLimitDefaults(), tenantsApi.getPaymentManagement(), tenantsApi.getSubscriptionManagement()]);
+      const onboardSettings = await tenantsApi.getSelfOnboardSettings().catch(() => null);
       setRows(tenantRows);
+      if (onboardSettings?.defaultTrialDays) setTrialDays(Number(onboardSettings.defaultTrialDays));
       setLimitDefaults({
         basic: { maxUserAccounts: defaults?.basic?.maxUserAccounts ?? '', maxActiveUsers: defaults?.basic?.maxActiveUsers ?? '', maxBranches: defaults?.basic?.maxBranches ?? '', maxProducts: defaults?.basic?.maxProducts ?? '' },
         pro: { maxUserAccounts: defaults?.pro?.maxUserAccounts ?? '', maxActiveUsers: defaults?.pro?.maxActiveUsers ?? '', maxBranches: defaults?.pro?.maxBranches ?? '', maxProducts: defaults?.pro?.maxProducts ?? '' },
@@ -195,6 +201,40 @@ function TenantsPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  const visibleRows = useMemo(() => {
+    if (directorySource === 'self_onboard') return rows.filter((row) => row.signupSource === 'self_onboard');
+    if (directorySource === 'manual') return rows.filter((row) => row.signupSource !== 'self_onboard');
+    return rows;
+  }, [directorySource, rows]);
+
+  const selfRows = useMemo(() => {
+    const query = selfQuery.trim().toLowerCase();
+    return rows.filter((row) => {
+      if (row.signupSource !== 'self_onboard') return false;
+      if (!query) return true;
+      const hay = `${row.tenantId || ''} ${row.name || ''} ${row.signupPhone || ''} ${row.signupEmail || ''} ${row.signupAdminName || ''} ${row.signupUsername || ''}`.toLowerCase();
+      return hay.includes(query);
+    });
+  }, [rows, selfQuery]);
+
+  async function saveTrialDays() {
+    const days = Number(trialDays);
+    if (!Number.isFinite(days) || days < 1 || days > 90) {
+      toast.show('Trial days must be between 1 and 90', { type: 'error' });
+      return;
+    }
+    setSavingTrialDays(true);
+    try {
+      const saved = await tenantsApi.updateSelfOnboardSettings({ defaultTrialDays: days });
+      setTrialDays(Number(saved?.defaultTrialDays) || days);
+      toast.show('Default trial days updated', { type: 'success' });
+    } catch (e) {
+      toast.show(String(e?.message || 'Failed to update trial days'), { type: 'error' });
+    } finally {
+      setSavingTrialDays(false);
+    }
+  }
 
   function formatSubscriptionMoney(value) {
     const numeric = Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -692,6 +732,7 @@ function TenantsPage() {
 
       <div className="page-tabs">
         <button className="btn" type="button" style={{ background: activeTab === 'tenants' ? '#eff6ff' : undefined, borderColor: activeTab === 'tenants' ? '#1d4ed8' : undefined, color: activeTab === 'tenants' ? '#1d4ed8' : undefined }} onClick={() => setActiveTab('tenants')}>Tenants</button>
+        <button className="btn" type="button" style={{ background: activeTab === 'self_onboard' ? '#eff6ff' : undefined, borderColor: activeTab === 'self_onboard' ? '#1d4ed8' : undefined, color: activeTab === 'self_onboard' ? '#1d4ed8' : undefined }} onClick={() => setActiveTab('self_onboard')}>Self onboard</button>
         <button className="btn" type="button" style={{ background: activeTab === 'subscription_management' ? '#eff6ff' : undefined, borderColor: activeTab === 'subscription_management' ? '#1d4ed8' : undefined, color: activeTab === 'subscription_management' ? '#1d4ed8' : undefined }} onClick={() => setActiveTab('subscription_management')}>Subscription Management</button>
         <button className="btn" type="button" style={{ background: activeTab === 'payment_management' ? '#eff6ff' : undefined, borderColor: activeTab === 'payment_management' ? '#1d4ed8' : undefined, color: activeTab === 'payment_management' ? '#1d4ed8' : undefined }} onClick={() => setActiveTab('payment_management')}>Payment Management</button>
       </div>
@@ -987,10 +1028,80 @@ function TenantsPage() {
             </table>
           </div>
         </>
+      ) : activeTab === 'self_onboard' ? (
+        <>
+          <div className="card">
+            <h2 className="section-title">Default free trial</h2>
+            <div style={{ color: '#64748b', marginBottom: 12 }}>New accounts created on the website start with this many days, counted from the day they register. Changing it does not shorten trials that already started.</div>
+            <div style={{ display: 'flex', gap: 12, alignItems: 'end', flexWrap: 'wrap' }}>
+              <label>
+                Trial days
+                <input className="input" type="number" min="1" max="90" value={trialDays} onChange={(e) => setTrialDays(e.target.value)} />
+              </label>
+              <button className="btn btn-primary" type="button" onClick={saveTrialDays} disabled={savingTrialDays}>{savingTrialDays ? 'Saving…' : 'Save trial days'}</button>
+            </div>
+          </div>
+          <div className="card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
+              <div>
+                <h2 className="section-title">Website signups</h2>
+                <div style={{ color: '#64748b' }}>{selfRows.length} account{selfRows.length === 1 ? '' : 's'} from the public site. Phone numbers are here for follow-up.</div>
+              </div>
+              <label>
+                Search
+                <input className="input" value={selfQuery} onChange={(e) => setSelfQuery(e.target.value)} placeholder="Name, phone, tenant ID" />
+              </label>
+            </div>
+            {loading ? <div><LoadingDots label="Loading signups" /></div> : (
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th align="left">Tenant ID</th>
+                    <th align="left">Business</th>
+                    <th align="left">Admin</th>
+                    <th align="left">Username</th>
+                    <th align="left">Phone</th>
+                    <th align="left">Signed up</th>
+                    <th align="left">Trial</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {selfRows.map((row) => (
+                    <tr key={row.tenantId}>
+                      <td>{row.tenantId}</td>
+                      <td>{row.name}</td>
+                      <td>{row.signupAdminName || '—'}</td>
+                      <td>{row.signupUsername || '—'}</td>
+                      <td>
+                        <div>{row.signupPhone || 'No phone'}</div>
+                        <div style={{ color: '#64748b', fontSize: 12 }}>{row.signupMethod === 'google' ? 'Google' : 'Phone'}{row.signupEmail ? ` · ${row.signupEmail}` : ''}</div>
+                      </td>
+                      <td>{row.trialStartedAt ? new Date(row.trialStartedAt).toLocaleDateString() : '—'}</td>
+                      <td>{row.subscriptionExpiresAt ? daysLeftLabel(row.subscriptionExpiresAt) : 'No expiry'}</td>
+                      <td><button className="btn" type="button" onClick={() => startEdit(row)}>Edit</button></td>
+                    </tr>
+                  ))}
+                  {selfRows.length === 0 && <tr><td colSpan="8" style={{ color: '#64748b', padding: 12 }}>No website signups yet.</td></tr>}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </>
       ) : (
         <>
       <div className="card">
-        <h2 className="section-title">Tenant Directory</h2>
+        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', marginBottom: 12, flexWrap: 'wrap' }}>
+          <h2 className="section-title" style={{ margin: 0 }}>Tenant Directory</h2>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#64748b' }}>
+            Show
+            <select className="input" value={directorySource} onChange={(e) => setDirectorySource(e.target.value)}>
+              <option value="all">All tenants</option>
+              <option value="self_onboard">Self onboard</option>
+              <option value="manual">Created here</option>
+            </select>
+          </label>
+        </div>
         {lastTenantImportSummary ? (
           <div className="card" style={{ padding: 16, marginBottom: 12, border: '1px solid #bbf7d0', background: '#f0fdf4' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 10 }}>
@@ -1031,13 +1142,13 @@ function TenantsPage() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
+              {visibleRows.map((row) => (
                 <tr key={row.tenantId}>
                   <td>{row.tenantId}</td>
                   <td>{row.name}</td>
                   <td>{row.subscriptionPlan}</td>
                   <td>{row.dbName}</td>
-                  <td>{row.disabled ? 'Disabled' : 'Active'}{row.subscriptionExpiresAt ? ` • ${daysLeftLabel(String(row.subscriptionExpiresAt).slice(0, 10))}` : ''}</td>
+                  <td>{row.disabled ? 'Disabled' : 'Active'}{row.signupSource === 'self_onboard' ? ' • Self onboard' : ''}{row.subscriptionExpiresAt ? ` • ${daysLeftLabel(String(row.subscriptionExpiresAt).slice(0, 10))}` : ''}</td>
                   <td><span style={{ display: 'inline-block', width: 16, height: 16, borderRadius: 999, background: String(row.themeColor || '#16a34a'), border: '1px solid #cbd5e1' }} /></td>
                   <td style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button className="btn" onClick={() => startEdit(row)}>Edit</button>
@@ -1062,7 +1173,7 @@ function TenantsPage() {
                   </td>
                 </tr>
               ))}
-              {rows.length === 0 && <tr><td colSpan="7" style={{ color: '#64748b', padding: 12 }}>No tenants yet.</td></tr>}
+              {visibleRows.length === 0 && <tr><td colSpan="7" style={{ color: '#64748b', padding: 12 }}>No tenants yet.</td></tr>}
             </tbody>
           </table>
         )}

@@ -12,6 +12,14 @@ export function updateLimitDefaults(payload) {
   return fetchJson('/api/tenants/limits', { method: 'PATCH', body: JSON.stringify(payload) });
 }
 
+export function getSelfOnboardSettings() {
+  return fetchJson('/api/tenants/self-onboard-settings');
+}
+
+export function updateSelfOnboardSettings(payload) {
+  return fetchJson('/api/tenants/self-onboard-settings', { method: 'PATCH', body: JSON.stringify(payload) });
+}
+
 export function create(payload) {
   return fetchJson('/api/tenants', { method: 'POST', body: JSON.stringify(payload) });
 }
