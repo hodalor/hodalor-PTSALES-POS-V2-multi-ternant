@@ -13,6 +13,7 @@ import { requireAuth, requireFeature, requireRoleOrPerm } from '../middleware/au
 import mongoose from 'mongoose';
 import { assertQuantityDecreaseKeepsSerializedOccupancy, normalizeTrackType, resolveInventoryTypeFromBranch } from '../utils/productUnits.js';
 import { getMapQty, getStockTarget, markInventoryModified, setMapQty } from '../utils/inventory.js';
+import { applyCostDelta } from '../utils/costLots.js';
 import { buildInventoryConsistencyReport } from '../utils/inventoryConsistency.js';
 import { makeInventoryLine, withInventoryAudit } from '../utils/inventoryAudit.js';
 import { safeErrorMessage, safeErrorStatus } from '../utils/safeError.js';
@@ -132,6 +133,17 @@ r.post('/adjust', requireRoleOrPerm(['Admin','Manager','Inventory Staff'], 'add_
   } catch (e) {
     return res.status(safeErrorStatus(e)).json({ error: safeErrorMessage(e, 'Failed to adjust stock') });
   }
+  try {
+    const inventoryType = await resolveInventoryTypeFromBranch(branchId, 'retail');
+    applyCostDelta(p, {
+      variantId: variantId || '',
+      branchId,
+      inventoryType,
+      delta: Number(delta),
+      source: 'adjustment'
+    });
+    await p.save();
+  } catch {}
   const varLabel = (Array.isArray(p?.variants) ? p.variants.find(v => v.id === variantId)?.label : '') || '';
   const inventoryType = await resolveInventoryTypeFromBranch(branchId, 'retail');
   await Audit.create({
@@ -172,6 +184,17 @@ r.post('/damage-remove', requireRoleOrPerm(['Admin','Manager','Inventory Staff']
   } catch (e) {
     return res.status(safeErrorStatus(e)).json({ error: safeErrorMessage(e, 'Failed to remove stock') });
   }
+  try {
+    const inventoryType = await resolveInventoryTypeFromBranch(branchId, 'retail');
+    applyCostDelta(p, {
+      variantId: variantId || '',
+      branchId,
+      inventoryType,
+      delta: -q,
+      source: 'damage'
+    });
+    await p.save();
+  } catch {}
   const varLabel = (Array.isArray(p?.variants) ? p.variants.find(v => v.id === variantId)?.label : '') || '';
   const inventoryType = await resolveInventoryTypeFromBranch(branchId, 'retail');
   await Audit.create({
@@ -213,16 +236,22 @@ r.post('/receive', requireRoleOrPerm(['Admin','Manager','Inventory Staff'], 'add
     return res.status(safeErrorStatus(e)).json({ error: safeErrorMessage(e, 'Failed to receive stock') });
   }
   const cpu = costPerUnit != null ? Number(costPerUnit) : null;
-  if (cpu != null && Number.isFinite(cpu) && cpu >= 0) {
-    p.costPrice = cpu;
-  }
   if (expiryDate) {
     const dt = new Date(expiryDate);
     if (!Number.isNaN(dt.getTime())) p.expiryDate = dt;
   }
-  if (cpu != null || expiryDate) {
-    await p.save();
-  }
+  try {
+    const receivedType = await resolveInventoryTypeFromBranch(branchId, 'retail');
+    applyCostDelta(p, {
+      variantId: variantId || '',
+      branchId,
+      inventoryType: receivedType,
+      delta: u,
+      unitCost: cpu != null && Number.isFinite(cpu) && cpu > 0 ? cpu : undefined,
+      source: 'receive'
+    });
+  } catch {}
+  await p.save();
   const varLabel = (Array.isArray(p?.variants) ? p.variants.find(v => v.id === variantId)?.label : '') || '';
   const inventoryType = await resolveInventoryTypeFromBranch(branchId, 'retail');
   await Audit.create({

@@ -7,7 +7,8 @@ import Promotion from '../models/Promotion.js';
 import CreditSale from '../models/CreditSale.js';
 import { requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
 import mongoose from 'mongoose';
-import { resolveInventoryTypeFromBranch, returnSerializedUnits } from '../utils/productUnits.js';
+import { normalizeTrackType, resolveInventoryTypeFromBranch, returnSerializedUnits } from '../utils/productUnits.js';
+import { receiveCostLot } from '../utils/costLots.js';
 import { getMapQty, getStockTarget, markInventoryModified, setMapQty } from '../utils/inventory.js';
 import { uploadMediaArray } from '../utils/mediaStorage.js';
 import { enrichSalesWithAccounting } from '../utils/saleAccounting.js';
@@ -587,29 +588,33 @@ r.post('/approve', async (req, res) => {
         // If the sold item was a variant, its SKU is stored in sale item.
       }
 
-      if (p) {
-        // Update stock
-        const bid = rfd.branchId;
-        if (variantId) {
-             const target = getStockTarget(p, variantId, inventoryType);
-             if (target) {
-               const current = getMapQty(target.container, bid);
-               setMapQty(target.container, bid, current + Number(item.qty || 0));
-               markInventoryModified(target);
-             }
-        } else {
-            const target = getStockTarget(p, '', inventoryType);
-            if (target) {
-              const current = getMapQty(target.container, bid);
-              setMapQty(target.container, bid, current + Number(item.qty || 0));
-              markInventoryModified(target);
-            }
-        }
-        await p.save();
-      }
       const saleItem = Array.isArray(saleRef?.items)
         ? saleRef.items.find(saleRow => String(saleRow.productId || '') === String(item.productId || '') && String(saleRow.variantId || '') === String(item.variantId || variantId || ''))
         : null;
+      if (p) {
+        // Update stock
+        const bid = rfd.branchId;
+        const restockVariantId = String(item.variantId || variantId || '');
+        const target = getStockTarget(p, restockVariantId, inventoryType);
+        if (target) {
+          const current = getMapQty(target.container, bid);
+          setMapQty(target.container, bid, current + Number(item.qty || 0));
+          markInventoryModified(target);
+          if (normalizeTrackType(p.trackType) !== 'serialized') {
+            const returnCost = Number(saleItem?.costPrice);
+            receiveCostLot(p, {
+              variantId: restockVariantId,
+              branchId: bid,
+              inventoryType,
+              qty: Number(item.qty || 0),
+              unitCost: Number.isFinite(returnCost) && returnCost > 0 ? returnCost : undefined,
+              source: 'refund',
+              onHandBefore: current
+            });
+          }
+        }
+        await p.save();
+      }
       const unitIds = Array.isArray(item.unitIds) && item.unitIds.length > 0
         ? item.unitIds
         : (Array.isArray(saleItem?.soldUnitIds) ? saleItem.soldUnitIds.slice(0, Math.max(0, Number(item.qty || 0))) : []);

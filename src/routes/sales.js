@@ -14,6 +14,7 @@ import ProductUnit from '../models/ProductUnit.js';
 import { requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
 import mongoose from 'mongoose';
 import { getMapQty, getStockTarget, markInventoryModified, resolveTierPrice, setMapQty } from '../utils/inventory.js';
+import { consumeCostLots } from '../utils/costLots.js';
 import { makeInventoryLine, withInventoryAudit } from '../utils/inventoryAudit.js';
 import { evaluateCustomerCreditSale, refreshCreditSaleStatus, updateCustomerCreditMetrics } from '../utils/credit.js';
 import { normalizeTrackType, releaseSerializedUnits, sellSerializedUnits } from '../utils/productUnits.js';
@@ -569,6 +570,7 @@ r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], 'add_sales'), async
   const receiptNumber = `${receiptPrefix}-${branchCode}-${String(receiptNum).padStart(6,'0')}`;
 
   const touched = [];
+  const lotSnapshots = new Map();
   let costTotal = 0;
   const finalItems = [];
   const touchedSerializedUnits = [];
@@ -697,7 +699,21 @@ r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], 'add_sales'), async
       setMapQty(target.container, branchId, Math.max(0, availableQty - it.qty));
       markInventoryModified(target);
       dirtyProducts.set(String(p._id || p.id || it.productId), p);
-      const cp = variant?.costPrice != null ? Number(variant.costPrice || 0) : Number(p.costPrice || 0);
+      const productKeyForLots = String(p._id || '');
+      if (productKeyForLots && !lotSnapshots.has(productKeyForLots)) {
+        lotSnapshots.set(productKeyForLots, JSON.parse(JSON.stringify(p.costLots || [])));
+      }
+      const catalogCost = variant?.costPrice != null ? Number(variant.costPrice || 0) : Number(p.costPrice || 0);
+      const consumed = normalizeTrackType(p.trackType) === 'serialized'
+        ? null
+        : consumeCostLots(p, {
+          variantId: it.variantId || '',
+          branchId,
+          inventoryType,
+          qty: it.qty,
+          onHandBefore: availableQty
+        });
+      const cp = consumed ? consumed.unitCost : catalogCost;
       if (Number.isFinite(cp) && cp > 0) costTotal += cp * it.qty;
       const requestedPrice = Math.max(0, Number(it.requestedPrice || 0));
       const resolvedTierPrice = resolveTierPrice(
@@ -828,6 +844,19 @@ r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], 'add_sales'), async
         setMapQty(target.container, branchId, Math.max(0, availableQty - componentQty));
         markInventoryModified(target);
         dirtyProducts.set(String(p._id || p.id || component.productId), p);
+        const comboProductKey = String(p._id || '');
+        if (comboProductKey && !lotSnapshots.has(comboProductKey)) {
+          lotSnapshots.set(comboProductKey, JSON.parse(JSON.stringify(p.costLots || [])));
+        }
+        if (normalizeTrackType(p.trackType) !== 'serialized') {
+          consumeCostLots(p, {
+            variantId: component.variantId || '',
+            branchId,
+            inventoryType,
+            qty: componentQty,
+            onHandBefore: availableQty
+          });
+        }
         soldComponents.push({
           productId: component.productId,
           variantId: component.variantId || '',
@@ -876,6 +905,11 @@ r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], 'add_sales'), async
         const t = touched[i];
         setMapQty(t.target.container, t.branchId, t.prev);
         markInventoryModified(t.target);
+        const snapId = String(t.target.product?._id || '');
+        if (lotSnapshots.has(snapId)) {
+          t.target.product.costLots = lotSnapshots.get(snapId);
+          if (typeof t.target.product.markModified === 'function') t.target.product.markModified('costLots');
+        }
         await t.target.product.save();
       }
     } catch {}
@@ -1177,6 +1211,11 @@ r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], 'add_sales'), async
         const t = touched[i];
         setMapQty(t.target.container, t.branchId, t.prev);
         markInventoryModified(t.target);
+        const snapId = String(t.target.product?._id || '');
+        if (lotSnapshots.has(snapId)) {
+          t.target.product.costLots = lotSnapshots.get(snapId);
+          if (typeof t.target.product.markModified === 'function') t.target.product.markModified('costLots');
+        }
         await t.target.product.save();
       }
       if (touchedSerializedUnits.length > 0) {

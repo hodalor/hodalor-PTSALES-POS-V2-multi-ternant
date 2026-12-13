@@ -8,6 +8,7 @@ import ReconciliationAccount, { modelFor as ReconciliationAccountModelFor } from
 import WholesaleOperation, { modelFor as WholesaleOperationModelFor } from '../models/WholesaleOperation.js';
 import mongoose from 'mongoose';
 import { getMapQty, getStockTarget, markInventoryModified, setMapQty } from './inventory.js';
+import { applyCostDelta, receiveCostLot, transferCostLots } from './costLots.js';
 import { makeInventoryLine, withInventoryAudit } from './inventoryAudit.js';
 import { refreshCreditSaleStatus, updateCustomerCreditMetrics } from './credit.js';
 import { adjustSerializedUnits, getQuantityOwnedStock, normalizeTrackType, transferSerializedUnits } from './productUnits.js';
@@ -192,6 +193,15 @@ async function applyWholesaleOperation(operation, actor) {
       const current = getMapQty(target.container, operation.branchId || operation.toBranchId);
       setMapQty(target.container, operation.branchId || operation.toBranchId, current + qty);
       markInventoryModified(target);
+      receiveCostLot(product, {
+        variantId: item.variantId || '',
+        branchId: operation.branchId || operation.toBranchId,
+        inventoryType: operation.toInventoryType || operation.fromInventoryType || 'wholesale',
+        qty,
+        unitCost: Number(item.cost) > 0 ? Number(item.cost) : undefined,
+        source: operation.operationType,
+        onHandBefore: current
+      });
       dirtyProducts.set(String(product._id), product);
       inventoryLines.push(makeInventoryLine({
         productId: item.productId,
@@ -290,6 +300,15 @@ async function applyWholesaleOperation(operation, actor) {
       }
       setMapQty(target.container, branchId, current + delta);
       markInventoryModified(target);
+      applyCostDelta(product, {
+        variantId: item.variantId || '',
+        branchId,
+        inventoryType: operation.fromInventoryType || 'wholesale',
+        delta,
+        unitCost: Number(item.cost) > 0 ? Number(item.cost) : undefined,
+        source: 'adjustment',
+        onHandAfter: current + delta
+      });
       dirtyProducts.set(String(product._id), product);
       inventoryLines.push(makeInventoryLine({
         productId: item.productId,
@@ -365,6 +384,16 @@ async function applyWholesaleOperation(operation, actor) {
       setMapQty(toTarget.container, operation.toBranchId, toCurrent + qty);
       markInventoryModified(fromTarget);
       markInventoryModified(toTarget);
+      transferCostLots(product, {
+        variantId: item.variantId || '',
+        fromBranchId: operation.fromBranchId,
+        toBranchId: operation.toBranchId,
+        fromInventoryType: operation.fromInventoryType || 'wholesale',
+        toInventoryType: operation.toInventoryType || 'wholesale',
+        qty,
+        fromOnHandBefore: owned.mapQty,
+        toOnHandBefore: toCurrent
+      });
       dirtyProducts.set(String(product._id), product);
       inventoryLines.push(
         makeInventoryLine({

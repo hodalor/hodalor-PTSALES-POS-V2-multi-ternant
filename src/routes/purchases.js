@@ -7,6 +7,7 @@ import ServerLog from '../models/ServerLog.js';
 import { requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
 import { createSerializedUnits, normalizeTrackType, resolveInventoryTypeFromBranch } from '../utils/productUnits.js';
 import { getMapQty, getStockTarget, markInventoryModified, setMapQty } from '../utils/inventory.js';
+import { receiveCostLot } from '../utils/costLots.js';
 import { safeErrorMessage } from '../utils/safeError.js';
 import { canCompleteManagerStageAsActor } from '../utils/approvalWorkflow.js';
 
@@ -177,21 +178,32 @@ r.post('/approve', requireRoleOrPerm(['Admin','Manager','Director'], ['approve_p
         lastProduct = doc;
         continue;
       }
+      let onHandBefore = 0;
       if (item.variantId) {
         const target = getStockTarget(doc, item.variantId, inventoryType);
         if (!target) return res.status(400).json({ error: 'Variant not found' });
         const cur = getMapQty(target.container, pr.branchId);
+        onHandBefore = cur;
         setMapQty(target.container, pr.branchId, Math.max(0, cur + q));
         markInventoryModified(target);
       } else {
         const target = getStockTarget(doc, '', inventoryType);
         if (!target) return res.status(400).json({ error: 'Product stock target not found' });
         const cur = getMapQty(target.container, pr.branchId);
+        onHandBefore = cur;
         setMapQty(target.container, pr.branchId, Math.max(0, cur + Number(q)));
         markInventoryModified(target);
       }
       const cpu = item.costPerUnit != null ? Number(item.costPerUnit) : null;
-      if (cpu != null && Number.isFinite(cpu) && cpu >= 0) doc.costPrice = cpu;
+      receiveCostLot(doc, {
+        variantId: item.variantId || '',
+        branchId: pr.branchId,
+        inventoryType,
+        qty: q,
+        unitCost: cpu != null && Number.isFinite(cpu) && cpu > 0 ? cpu : undefined,
+        source: 'purchase',
+        onHandBefore
+      });
       if (item.expiryDate) {
         const dt = new Date(item.expiryDate);
         if (!Number.isNaN(dt.getTime())) doc.expiryDate = dt;

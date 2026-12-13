@@ -7,6 +7,7 @@ import AdjustmentRequest from '../models/AdjustmentRequest.js';
 import mongoose from 'mongoose';
 import { adjustSerializedUnits, assertQuantityDecreaseKeepsSerializedOccupancy, normalizeTrackType, resolveInventoryTypeFromBranch } from '../utils/productUnits.js';
 import { getMapQty, getStockTarget, markInventoryModified, setMapQty } from '../utils/inventory.js';
+import { applyCostDelta } from '../utils/costLots.js';
 import { safeErrorMessage, safeErrorStatus } from '../utils/safeError.js';
 import { canCompleteManagerStageAsActor } from '../utils/approvalWorkflow.js';
 
@@ -301,6 +302,14 @@ r.post('/approve', requireRoleOrPerm(['Admin','Manager','Director'], ['approve_a
       } else {
         p = await adjustBaseStock(item.productId, row.branchId, item.delta, inventoryType);
       }
+      applyCostDelta(p, {
+        variantId: item.variantId || '',
+        branchId: row.branchId,
+        inventoryType,
+        delta: Number(item.delta || 0),
+        source: 'adjustment'
+      });
+      await p.save();
     }
   } catch (e) {
     return res.status(safeErrorStatus(e)).json({ error: safeErrorMessage(e, 'Failed to apply adjustment') });

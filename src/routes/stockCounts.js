@@ -14,6 +14,7 @@ import Settings from '../models/Settings.js';
 import { requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
 import { filterGrantsByFeatureFlags } from '../config/tenantAccess.js';
 import { getMapQty, getStockTarget, markInventoryModified, setMapQty } from '../utils/inventory.js';
+import { applyCostDelta } from '../utils/costLots.js';
 import { normalizeInventoryType, normalizeTrackType } from '../utils/productUnits.js';
 import { canCompleteManagerStageAsActor } from '../utils/approvalWorkflow.js';
 import { safeErrorMessage, safeErrorStatus } from '../utils/safeError.js';
@@ -673,6 +674,15 @@ r.post('/:id/approve', requireRoleOrPerm(APPROVE_ROLES, STOCK_COUNT_APPROVAL_GRA
       const next = Math.max(0, roundQty(current + delta));
       setMapQty(target.container, count.branchId, next);
       markInventoryModified(target);
+      applyCostDelta(product, {
+        variantId: line.variantId || '',
+        branchId: count.branchId,
+        inventoryType,
+        delta: roundQty(next - current),
+        unitCost: Number(line.costPrice) > 0 ? Number(line.costPrice) : undefined,
+        source: 'stock_count',
+        onHandAfter: next
+      });
       await product.save();
       line.appliedDelta = roundQty(next - current);
       applied.push({ product: line.name, sku: line.sku, delta: line.appliedDelta });

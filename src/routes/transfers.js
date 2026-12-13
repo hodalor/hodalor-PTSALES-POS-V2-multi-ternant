@@ -7,6 +7,7 @@ import ServerLog from '../models/ServerLog.js';
 import { requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
 import { getQuantityOwnedStock, normalizeTrackType, resolveInventoryTypeFromBranch, transferSerializedUnits } from '../utils/productUnits.js';
 import { getStockTarget, getMapQty, markInventoryModified, setMapQty } from '../utils/inventory.js';
+import { transferCostLots } from '../utils/costLots.js';
 import { safeErrorMessage, safeErrorStatus } from '../utils/safeError.js';
 import { assertOutgoingAvailability } from '../utils/inTransitLocks.js';
 import { canApproveAreaDirector, canCompleteManagerStageAsActor } from '../utils/approvalWorkflow.js';
@@ -264,6 +265,16 @@ r.post('/approve', requireRoleOrPerm(['Admin','Manager','Director'], TRANSFER_AP
       setMapQty(toTarget.container, tr.to, curTo + q);
       markInventoryModified(fromTarget);
       markInventoryModified(toTarget);
+      transferCostLots(p, {
+        variantId: item.variantId || '',
+        fromBranchId: tr.from,
+        toBranchId: tr.to,
+        fromInventoryType,
+        toInventoryType,
+        qty: q,
+        fromOnHandBefore: owned.mapQty,
+        toOnHandBefore: curTo
+      });
       await p.save();
       lastProduct = p;
     }

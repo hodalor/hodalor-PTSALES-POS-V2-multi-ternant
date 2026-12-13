@@ -15,6 +15,7 @@ import { modelFor as TenantModelFor } from '../models/Tenant.js';
 import { getTenantLimitDefaults, getTenantUsageSummary } from '../utils/tenantLimits.js';
 import { getPaymentManagementConfig } from '../utils/paymentManagement.js';
 import { getMobileMoneyNetworks, getTenantLimitUpgradeInfo } from '../utils/subscriptionPayments.js';
+import { receiveCostLot } from '../utils/costLots.js';
 
 const r = Router();
 
@@ -48,6 +49,7 @@ function toNumberOrZero(value) {
 function normalizePricingPayload(body = {}) {
   const out = { ...body };
   out.brand = String(out.brand || '').trim();
+  out.baseUnitName = String(out.baseUnitName || '').trim().slice(0, 40);
   const basePrice = toNumberOrZero(out.price || 0);
   if (hasNumber(out.retailPrice)) out.retailPrice = toNumberOrZero(out.retailPrice);
   else out.retailPrice = basePrice;
@@ -152,6 +154,7 @@ function stripInventoryMapsFromPayload(body) {
   delete next.stockByBranch;
   delete next.wholesaleStockByBranch;
   delete next.warehouseStockByBranch;
+  delete next.costLots;
   if (Array.isArray(next.variants)) {
     next.variants = next.variants.map((variant) => {
       if (!variant || typeof variant !== 'object') return variant;
@@ -424,8 +427,23 @@ r.post('/', requireRoleOrPerm(['Admin','Manager'], 'edit_products'), async (req,
       };
     }
     const p = await Product.create(body);
+    let needsSave = false;
     if (!p.id) {
       p.id = String(p._id);
+      needsSave = true;
+    }
+    if (initialBranchId && Number.isFinite(initialStock) && initialStock > 0 && normalizeTrackType(p.trackType) !== 'serialized') {
+      receiveCostLot(p, {
+        branchId: initialBranchId,
+        inventoryType: initialInventoryType || 'retail',
+        qty: initialStock,
+        unitCost: Number(p.costPrice || 0),
+        source: 'opening',
+        onHandBefore: 0
+      });
+      needsSave = true;
+    }
+    if (needsSave) {
       try { await p.save(); } catch {}
     }
     res.json(p);

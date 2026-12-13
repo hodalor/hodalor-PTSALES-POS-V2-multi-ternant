@@ -35,6 +35,16 @@ const PackSchema = new mongoose.Schema({
   price: { type: Number, default: 0 }
 }, { _id: false });
 
+const CostLotSchema = new mongoose.Schema({
+  variantId: { type: String, default: '' },
+  branchId: { type: String, default: '' },
+  inventoryType: { type: String, default: 'retail' },
+  qty: { type: Number, default: 0 },
+  unitCost: { type: Number, default: 0 },
+  source: { type: String, default: '' },
+  receivedAt: { type: Date, default: Date.now }
+}, { _id: false });
+
 const AttrSchema = new mongoose.Schema({
   key: String,
   value: String
@@ -62,6 +72,8 @@ const ProductSchema = new mongoose.Schema({
   taxRatePercent: { type: Number, default: 0 },
   taxAmount: { type: Number, default: 0 },
   costPrice: { type: Number, default: 0 },
+  baseUnitName: { type: String, default: '' },
+  costLots: { type: [CostLotSchema], default: [] },
   category: { type: String },
   barcode: { type: String },
   image: { type: String },
