@@ -568,6 +568,9 @@ th { color: var(--muted); font-size: 12px; letter-spacing: 0.08em; text-transfor
 .onboard-done dt { color: var(--muted); }
 .onboard-done dd { margin: 0; font-weight: 700; }
 .onboard .btn { border-radius: 999px; padding: 12px 16px; cursor: pointer; }
+.onboard-choices .btn { width: 100%; }
+.google-btn { gap: 10px; }
+.google-btn svg { width: 18px; height: 18px; flex: none; }
 .onboard .btn:disabled { opacity: 0.6; cursor: wait; }
 
 @media (max-width: 640px) {
