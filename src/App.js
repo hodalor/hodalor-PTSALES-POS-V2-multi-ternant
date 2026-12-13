@@ -15,7 +15,7 @@ import * as productsApi from './api/products';
 import * as suppliersApi from './api/suppliers';
 import * as customersApi from './api/customers';
 import { loadState } from './store/persist';
-import { filterGrantsByTenantFlags } from './utils/tenantAccess';
+import { TENANT_GRANT_CATALOG, filterGrantsByTenantFlags } from './utils/tenantAccess';
 import { isFeatureEnabled } from './utils/featureFlags';
 import * as branchesApi from './api/branches';
 import { setProducts } from './store/productsSlice';
@@ -618,9 +618,15 @@ function App() {
   useEffect(() => {
     if (!authInitialized || !isAuthed) return;
     const userGrants = settings?.userGrants;
-    const g = (userGrants && userName) ? (userGrants[userName] || []) : [];
-    dispatch(setGrants(filterGrantsByTenantFlags(Array.isArray(g) ? g : [], settings)));
-  }, [authInitialized, isAuthed, settings, settings?.userGrants, userName, dispatch]);
+    const hasExplicit = !!(userGrants && userName && Object.prototype.hasOwnProperty.call(userGrants, userName));
+    const roleLower = String(authRole || '').toLowerCase();
+    const source = hasExplicit
+      ? userGrants[userName]
+      : (roleLower === 'admin' || roleLower === 'superadmin')
+        ? TENANT_GRANT_CATALOG.map((item) => item.key)
+        : [];
+    dispatch(setGrants(filterGrantsByTenantFlags(Array.isArray(source) ? source : [], settings)));
+  }, [authInitialized, isAuthed, authRole, settings, settings?.userGrants, userName, dispatch]);
   useEffect(() => {
     if (!authInitialized || !isAuthed) return;
     const roleLower = String(authRole || '').toLowerCase();
@@ -823,7 +829,7 @@ function App() {
             <Route path="/products" element={<ProtectedRoute feature="modules.products" roles={['Admin','Manager','Inventory Staff']} grant={['view_products','see_products']}><ProductsPage /></ProtectedRoute>} />
             <Route path="/inventory" element={<ProtectedRoute feature="modules.inventory" roles={['Admin','Manager','Inventory Staff']} grant={['view_inventory','see_inventory']}><InventoryPage /></ProtectedRoute>} />
             <Route path="/serialized-inventory" element={<ProtectedRoute feature="modules.inventory" roles={['Admin','Manager','Inventory Staff']} grant={['view_inventory','see_inventory','view_serialized_inventory']}><SerializedInventoryPage /></ProtectedRoute>} />
-            <Route path="/stock-count" element={<ProtectedRoute feature="modules.inventory" roles={['SuperAdmin']} grant={['view_retail_stock_count','view_distribution_stock_count','view_warehouse_stock_count','approve_retail_stock_count_director','approve_retail_stock_count_manager','approve_distribution_stock_count_director','approve_distribution_stock_count_manager','approve_warehouse_stock_count_director','approve_warehouse_stock_count_manager']}><StockCountPage /></ProtectedRoute>} />
+            <Route path="/stock-count" element={<ProtectedRoute feature="modules.inventory" roles={['Admin','SuperAdmin']} grant={['view_retail_stock_count','view_distribution_stock_count','view_warehouse_stock_count','approve_retail_stock_count_director','approve_retail_stock_count_manager','approve_distribution_stock_count_director','approve_distribution_stock_count_manager','approve_warehouse_stock_count_director','approve_warehouse_stock_count_manager']}><StockCountPage /></ProtectedRoute>} />
             <Route path="/purchases" element={<ProtectedRoute feature="pages.retail.purchases" roles={['Admin','Manager','Inventory Staff']} grant={['view_purchases','see_purchases']}><PurchasesPage /></ProtectedRoute>} />
             <Route path="/expenses" element={<ProtectedRoute feature="sections.expense" roles={['Admin','Manager']} grant={['view_expenses','see_expenses','add_expenses']}><ExpensesPage /></ProtectedRoute>} />
           <Route path="/expense-approvals" element={<ProtectedRoute feature="sections.expense" roles={['Admin','Manager','SuperAdmin']} grant={['approve_expenses']}><ExpenseApprovalsPage /></ProtectedRoute>} />

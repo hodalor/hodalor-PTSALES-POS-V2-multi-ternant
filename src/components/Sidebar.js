@@ -420,7 +420,7 @@ function Sidebar({ collapsed, onNavigate }) {
           </NavLink>
         </>
         )}
-        {isFeatureEnabled(settings, 'modules.inventory') && can(['SuperAdmin'], ['view_retail_stock_count', 'view_distribution_stock_count', 'view_warehouse_stock_count', 'approve_retail_stock_count_director', 'approve_retail_stock_count_manager', 'approve_distribution_stock_count_director', 'approve_distribution_stock_count_manager', 'approve_warehouse_stock_count_director', 'approve_warehouse_stock_count_manager']) && (
+        {isFeatureEnabled(settings, 'modules.inventory') && can(['Admin','SuperAdmin'], ['view_retail_stock_count', 'view_distribution_stock_count', 'view_warehouse_stock_count', 'approve_retail_stock_count_director', 'approve_retail_stock_count_manager', 'approve_distribution_stock_count_director', 'approve_distribution_stock_count_manager', 'approve_warehouse_stock_count_director', 'approve_warehouse_stock_count_manager']) && (
           <NavLink to="/stock-count" className="sidebar-link" title={t('Stock Count')}>
             <svg viewBox="0 0 24 24" fill="none"><path d="M4 5h16v14H4z" stroke="currentColor" strokeWidth="2"/><path d="M8 9h8M8 13h5" stroke="currentColor" strokeWidth="2"/><path d="M16 15l2 2 3-3" stroke="currentColor" strokeWidth="2"/></svg>
             <span className="sidebar-text">{t('Stock Count')}</span>
