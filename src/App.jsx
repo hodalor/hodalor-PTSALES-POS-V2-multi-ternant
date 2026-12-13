@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { LOGIN_URL } from './config';
+import OnboardPage from './OnboardPage';
 
 const CATALOG = [
   {
@@ -76,6 +77,7 @@ export default function App() {
   const [stage, setStage] = useState('director');
   const [remark, setRemark] = useState('');
   const [decisionNote, setDecisionNote] = useState('');
+  const [route, setRoute] = useState(() => window.location.pathname);
 
   useEffect(() => {
     const nodes = [...document.querySelectorAll('[data-reveal]')];
@@ -100,6 +102,12 @@ export default function App() {
       window.removeEventListener('scroll', markVisible);
       window.removeEventListener('resize', markVisible);
     };
+  }, []);
+
+  useEffect(() => {
+    const syncRoute = () => setRoute(window.location.pathname);
+    window.addEventListener('popstate', syncRoute);
+    return () => window.removeEventListener('popstate', syncRoute);
   }, []);
 
   const serialHits = useMemo(() => {
@@ -177,6 +185,8 @@ export default function App() {
     setDecisionNote('');
   }
 
+  if (route === '/start' || route === '/start/') return <OnboardPage />;
+
   return (
     <div className="site">
       <header className="nav">
@@ -189,6 +199,7 @@ export default function App() {
           <a href="#checkout" onClick={() => setMenuOpen(false)}>Checkout</a>
           <a href="#moves" onClick={() => setMenuOpen(false)}>Stock moves</a>
           <a href="#after" onClick={() => setMenuOpen(false)}>After the sale</a>
+          <a className="start-free" href="/start">Start free</a>
           <a className="login" href={LOGIN_URL}>Log in</a>
         </nav>
         <button className="menu" type="button" aria-label="Menu" onClick={() => setMenuOpen((open) => !open)}>
@@ -210,7 +221,8 @@ export default function App() {
               Take the piece, the pack, or the serial, print the brand on the receipt, and keep cash and the customer on the same sale.
             </p>
             <div className="hero-actions">
-              <a className="btn btn-login" href={LOGIN_URL}>Log in to BYZNOVA</a>
+              <a className="btn btn-login" href="/start">Start a free account</a>
+              <a className="btn btn-ghost" href={LOGIN_URL}>Log in</a>
               <a className="btn btn-ghost" href="#checkout">Try the till</a>
             </div>
           </div>
@@ -480,6 +492,7 @@ export default function App() {
               </svg>
               Log in →
             </a>
+            <a className="free-account-link" href="/start">New here? Start a free account</a>
           </div>
         </section>
       </main>
@@ -487,7 +500,10 @@ export default function App() {
       <footer className="foot">
         <img src="/byznova-logo.png" alt="BYZNOVA" />
         <p>BYZNOVA POS for retail, wholesale, and warehouse teams.</p>
-        <a href={LOGIN_URL}>Log in</a>
+        <span className="foot-links">
+          <a href="/start">Start free</a>
+          <a href={LOGIN_URL}>Log in</a>
+        </span>
       </footer>
     </div>
   );

@@ -1,0 +1,15 @@
+# Deploy this folder as its own Netlify site.
+# In the Netlify UI, set VITE_API_URL to the live API origin (no trailing slash).
+# Also add this site's domain in Firebase Authentication → Settings → Authorized domains.
+
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "20"
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
