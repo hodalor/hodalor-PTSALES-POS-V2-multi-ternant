@@ -229,19 +229,21 @@ export async function createSelfOnboardTenant(masterConn, input = {}) {
     throw new SelfOnboardError(400, 'Verify with your phone or Google before creating the account.');
   }
 
-  if (!phoneKey(phone)) {
-    throw new SelfOnboardError(422, 'Google did not share a phone number. Verify your phone with a code so we can reach you.', 'phone_required');
+  if (method === 'phone' && !phoneKey(phone)) {
+    throw new SelfOnboardError(401, 'The phone verification did not include a number. Send the code again.');
   }
 
   const TenantModel = TenantModelFor(masterConn);
   const key = phoneKey(phone);
-  const existingPhone = await TenantModel.findOne({
-    $or: [{ signupPhone: phone }, { signupPhoneKey: key }]
-  });
-  if (existingPhone) {
-    const error = new SelfOnboardError(409, 'This phone number already has an account. Log in with the tenant ID you chose.');
-    error.tenantId = existingPhone.tenantId;
-    throw error;
+  if (key) {
+    const existingPhone = await TenantModel.findOne({
+      $or: [{ signupPhone: phone }, { signupPhoneKey: key }]
+    });
+    if (existingPhone) {
+      const error = new SelfOnboardError(409, 'This phone number already has an account. Log in with the tenant ID you chose.');
+      error.tenantId = existingPhone.tenantId;
+      throw error;
+    }
   }
   if (authUid) {
     const existingUid = await TenantModel.findOne({ signupAuthUid: authUid, signupSource: 'self_onboard' });
