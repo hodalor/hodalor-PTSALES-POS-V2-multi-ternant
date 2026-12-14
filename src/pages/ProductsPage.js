@@ -2102,7 +2102,10 @@ function ProductsPage() {
                       <div className="section-note">
                         {t('Name the smallest unit, then name each larger one. A tablet can sit in a strip of 10, a strip in a pack, and a pack in a carton. Cotton can be a roll inside a pack. Use the names this shop uses. Stock is counted in the smallest unit, and a full pack stays whole until one unit is sold out of it.')}
                       </div>
-                      <input className="input" placeholder={t('Smallest unit (e.g. Tablet)')} value={baseUnitName} onChange={e => setBaseUnitName(e.target.value)} />
+                      <label>
+                        <div className="label">{t('Smallest unit name')}</div>
+                        <input className="input" placeholder={t('Tablet, roll, piece')} value={baseUnitName} onChange={e => setBaseUnitName(e.target.value)} />
+                      </label>
                       {packs.map((row, idx) => {
                         const otherPacks = packs.filter((item, itemIndex) => itemIndex !== idx && String(item.name || '').trim());
                         const saved = (resolvePackRows(packs).packs || []).find((item) => item.name === String(row.name || '').trim());

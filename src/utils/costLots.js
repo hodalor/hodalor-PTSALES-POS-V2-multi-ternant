@@ -35,3 +35,50 @@ export function stockCostValue(product, {
     unitCost: stockQty > 0 ? value / stockQty : fallback
   };
 }
+
+export function costLotGroups(product, {
+  branchId = '',
+  inventoryType = 'retail',
+  variantId = ''
+} = {}) {
+  const rows = (Array.isArray(product?.costLots) ? product.costLots : [])
+    .map((lot) => ({
+      qty: roundQty(lot?.qty),
+      unitCost: Number(lot?.unitCost || 0),
+      receivedAt: lot?.receivedAt || 0,
+      branchId: String(lot?.branchId || ''),
+      inventoryType: String(lot?.inventoryType || 'retail'),
+      variantId: String(lot?.variantId || '')
+    }))
+    .filter((lot) => {
+      if (lot.qty <= 0) return false;
+      if (lot.variantId !== String(variantId || '')) return false;
+      if (inventoryType && inventoryType !== 'all' && lot.inventoryType !== String(inventoryType)) return false;
+      if (branchId && String(branchId) !== 'all' && lot.branchId !== String(branchId)) return false;
+      return true;
+    })
+    .sort((a, b) => new Date(a.receivedAt) - new Date(b.receivedAt) || a.unitCost - b.unitCost);
+
+  const groups = [];
+  for (const lot of rows) {
+    const last = groups[groups.length - 1];
+    const sameCost = last && Math.abs(last.unitCost - lot.unitCost) < 0.0001
+      && last.branchId === lot.branchId
+      && last.inventoryType === lot.inventoryType;
+    if (sameCost) {
+      last.qty = roundQty(last.qty + lot.qty);
+      continue;
+    }
+    groups.push({ ...lot });
+  }
+  return groups.map((group, index) => ({
+    ...group,
+    label: groups.length < 2
+      ? 'On hand'
+      : index === 0
+        ? 'Older stock'
+        : index === groups.length - 1
+          ? 'Newer stock'
+          : 'Next stock'
+  }));
+}

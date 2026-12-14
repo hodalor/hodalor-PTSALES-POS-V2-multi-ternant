@@ -91,6 +91,14 @@ function cartPieceQty(item) {
   return count * piecesEach;
 }
 
+function namedUnit(name, count = 1) {
+  const raw = String(name || '').trim();
+  if (!raw) return '';
+  if (Math.abs(Number(count)) === 1) return raw;
+  if (/s$/i.test(raw)) return raw;
+  return `${raw}s`;
+}
+
 function toSalePayloadItem(item, selectedPriceTier) {
   if (isComboLine(item)) {
     return {
@@ -550,6 +558,7 @@ function PosPage({ mode = 'retail' }) {
             unitKind: p.unitKind, unitValue: p.unitValue, unitSymbol: p.unitSymbol, sizeLabel: p.sizeLabel, shoeSize: p.shoeSize,
             allowCredit: p.allowCredit !== false,
             minimumCreditPercentage: Number(p.minimumCreditPercentage || 0),
+            baseUnitName: p.baseUnitName || '',
             packs: Array.isArray(p.packs) ? p.packs : []
           });
         });
@@ -1220,10 +1229,16 @@ function PosPage({ mode = 'retail' }) {
     return getAvailableStockForBranch(p);
   }
 
+  function unitLabel(product, count = 1) {
+    const custom = namedUnit(product?.baseUnitName, count);
+    if (custom) return custom;
+    return Math.abs(Number(count)) === 1 ? t('piece') : t('pieces');
+  }
+
   function getVisibleStockBadge(p) {
     const visible = Number(visibleStockForProduct(p) || 0);
     const lowStock = Number(p.lowStock ?? 0);
-    const breakdown = describePackStock(visible, p.packs);
+    const breakdown = describePackStock(visible, p.packs, p.baseUnitName || t('piece'));
     const stockLabel = breakdown ? `${t('Stock')}: ${visible} (${breakdown})` : `${t('Stock')}: ${visible}`;
     if (visible <= 0) {
       return { text: t('Out of stock'), color: '#ef4444' };
@@ -1536,7 +1551,7 @@ function PosPage({ mode = 'retail' }) {
     const remaining = decisionAvailable - inCart;
     if (remaining < sellQty) {
       toast.show(packName
-        ? `A ${packName} needs ${sellQty} pieces. Only ${Math.max(0, remaining)} left.`
+        ? `A ${packName} needs ${sellQty} ${unitLabel(p, sellQty)}. Only ${Math.max(0, remaining)} left.`
         : 'Out of stock for current branch', { type: 'error' });
       return;
     }
@@ -1556,7 +1571,7 @@ function PosPage({ mode = 'retail' }) {
     const piecePrice = Number(p.price) || 0;
     const explicitPackPrice = Number(packPrice);
     const onePackPrice = namedPack && explicitPackPrice > 0 ? explicitPackPrice : piecePrice * sellQty;
-    const spec = namedPack ? `${sellQty} pieces removed from stock` : productSpec(p);
+    const spec = namedPack ? `${sellQty} ${unitLabel(p, sellQty)} removed from stock` : productSpec(p);
     addItemToCart({
       name: namedPack ? `${p.name} — ${namedPack}` : p.name,
       brand: p.brand || getProductBrand(p),
@@ -1577,7 +1592,7 @@ function PosPage({ mode = 'retail' }) {
       lineType: namedPack ? 'pack' : '',
       costPrice: Number(p.costPrice || 0)
     });
-    if (namedPack) toast.show(`Added 1 ${namedPack} for ${onePackPrice}. Stock removes ${sellQty} pieces.`, { type: 'success' });
+    if (namedPack) toast.show(`Added 1 ${namedPack} for ${onePackPrice}. Stock removes ${sellQty} ${unitLabel(p, sellQty)}.`, { type: 'success' });
   }
 
   function addPaymentRow() {
@@ -2619,7 +2634,7 @@ function PosPage({ mode = 'retail' }) {
                     }}
                   >
                     <option value="">{t('Add')}</option>
-                    <option value="piece">{t('1 piece')}</option>
+                    <option value="piece">1 {unitLabel(p, 1)}</option>
                     {sellPacks.map((pack) => (
                       <option key={pack.name} value={pack.name}>{pack.name}{Number(pack.price) > 0 ? ` · ${formatCurrency(pack.price, settings)}` : ''}</option>
                     ))}
@@ -2660,7 +2675,7 @@ function PosPage({ mode = 'retail' }) {
                         }}
                       >
                         <option value="">{t('Add')}</option>
-                        <option value="piece">{t('1 piece')}</option>
+                        <option value="piece">1 {unitLabel(p, 1)}</option>
                         {sellPacks.map((pack) => (
                           <option key={pack.name} value={pack.name}>{pack.name}{Number(pack.price) > 0 ? ` · ${formatCurrency(pack.price, settings)}` : ''}</option>
                         ))}
@@ -2967,7 +2982,7 @@ function PosPage({ mode = 'retail' }) {
                     .reduce((sum, row) => sum + cartPieceQty(row), 0);
                   if (requested * piecesEach > available - otherPieces) {
                     toast.show(item.packName
-                      ? `Not enough pieces for ${requested} ${item.packName}. Each one removes ${piecesEach} pieces.`
+                      ? `Not enough ${unitLabel(product, piecesEach)} for ${requested} ${item.packName}. Each one removes ${piecesEach} ${unitLabel(product, piecesEach)}.`
                       : 'Not enough stock for that quantity', { type: 'error' });
                     return;
                   }

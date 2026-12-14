@@ -18,7 +18,7 @@ import { useAppLanguage } from '../utils/localization';
 import { getBranchStock, getTotalStock } from '../utils/branchStock';
 import { getProductBrand, getProductSearchText } from '../utils/productSearch';
 import { describePackStock } from '../utils/packs';
-import { stockCostValue } from '../utils/costLots';
+import { costLotGroups, stockCostValue } from '../utils/costLots';
 
 function branchTypeBadgeStyle(branchType = 'retail') {
   const kind = String(branchType || 'retail').toLowerCase();
@@ -49,6 +49,38 @@ function serializedDisplayCount(productId, variantId, branchId, inventoryType, f
     inventoryType,
     fallback
   });
+}
+
+function unitWord(name, qty) {
+  const raw = String(name || '').trim() || 'piece';
+  if (Math.abs(Number(qty)) === 1) return raw;
+  if (/s$/i.test(raw)) return raw;
+  return `${raw}s`;
+}
+
+function CostGroups({ product, branchId, inventoryType, unitName, settings, branches = [], compact = false }) {
+  const { t } = useAppLanguage();
+  const groups = costLotGroups(product, { branchId, inventoryType });
+  if (groups.length === 0) {
+    if (compact) return null;
+    return <div style={{ marginTop: 6, color: '#64748b', fontSize: 13 }}>{t('All of this stock is still on one cost. A later purchase or transfer at a different cost will show here as newer stock.')}</div>;
+  }
+  if (compact && groups.length < 2) return null;
+  const branchName = (id) => {
+    const match = branches.find((branch) => String(branch.id) === String(id));
+    return match?.code || match?.name || '';
+  };
+  return (
+    <div style={{ display: 'grid', gap: 4, marginTop: compact ? 0 : 6 }}>
+      {groups.map((group, index) => (
+        <div key={`${group.branchId}-${group.inventoryType}-${group.unitCost}-${index}`} style={{ color: '#334155', fontSize: 12, fontWeight: 700 }}>
+          {t(group.label)}: {group.qty} {unitWord(unitName, group.qty)} {t('at')} {formatCurrency(group.unitCost, settings)}
+          {!compact && (String(branchId) === 'all' || String(branchId) === '') && branchName(group.branchId) ? ` · ${branchName(group.branchId)}` : ''}
+          {!compact && inventoryType === 'all' ? ` · ${group.inventoryType === 'wholesale' ? t('Distribution') : group.inventoryType === 'warehouse' ? t('Warehouse') : t('Retail')}` : ''}
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function InventoryPage() {
@@ -657,11 +689,14 @@ function InventoryPage() {
                           {describePackStock(cur, p.packs, p.baseUnitName || 'piece') ? (
                             <div style={{ color: '#334155', fontSize: 12, fontWeight: 700 }}>{describePackStock(cur, p.packs, p.baseUnitName || 'piece')}</div>
                           ) : null}
-                          {(() => {
-                            const cost = stockCostValue(p, { branchId, inventoryType: viewInventoryType === 'all' ? 'all' : viewInventoryType, qty: cur, fallbackUnitCost: p.costPrice });
-                            if (!cost.mixed || cur <= 0) return null;
-                            return <div style={{ color: '#64748b', fontSize: 12 }}>{t('Cost')} {formatCurrency(cost.min, settings)} – {formatCurrency(cost.max, settings)}</div>;
-                          })()}
+                          <CostGroups
+                            product={p}
+                            branchId={branchId}
+                            inventoryType={viewInventoryType === 'all' ? 'all' : viewInventoryType}
+                            unitName={p.baseUnitName || t('piece')}
+                            settings={settings}
+                            compact
+                          />
                           <input
                             className="input"
                             type="number"
@@ -736,6 +771,18 @@ function InventoryPage() {
                 <div><strong>{String(selected.trackType || 'quantity') === 'serialized' ? 'Serialized Retail Units' : 'Total Retail Across Branches'}:</strong> {getTotalStock(selected, 'retail')}</div>
                 <div><strong>{String(selected.trackType || 'quantity') === 'serialized' ? 'Serialized Distribution Units' : 'Total Distribution Across Branches'}:</strong> {getTotalStock(selected, 'wholesale')}</div>
                 <div><strong>{String(selected.trackType || 'quantity') === 'serialized' ? 'Serialized Warehouse Units' : 'Total Warehouse Across Branches'}:</strong> {getTotalStock(selected, 'warehouse')}</div>
+                <div style={{ gridColumn: '1 / -1', marginTop: 8 }}>
+                  <strong>{t('Stock by cost')}</strong>
+                  <div style={{ color: '#64748b', fontSize: 12, marginTop: 4 }}>{t('Older stock keeps the cost it arrived with. Newer stock is listed separately.')}</div>
+                  <CostGroups
+                    product={selected}
+                    branchId={isAllBranches ? 'all' : branchId}
+                    inventoryType={viewInventoryType === 'all' ? 'all' : viewInventoryType}
+                    unitName={selected.baseUnitName || t('piece')}
+                    settings={settings}
+                    branches={branches}
+                  />
+                </div>
                 <div style={{ gridColumn: '1 / -1', marginTop: 8 }}>
                   <strong>Branch Breakdown</strong>
                   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10, marginTop: 6 }}>
