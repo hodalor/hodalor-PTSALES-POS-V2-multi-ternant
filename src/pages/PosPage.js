@@ -1729,6 +1729,26 @@ function PosPage({ mode = 'retail' }) {
         toast.show('Payment incomplete', { type: 'error' });
         return;
       }
+      const stockNeed = new Map();
+      cart.items.forEach((item) => {
+        if (isComboLine(item)) return;
+        const key = `${item.productId || ''}|${item.variantId || ''}`;
+        const prev = stockNeed.get(key) || { name: item.name || 'Item', pieces: 0, productId: item.productId, variantId: item.variantId || '' };
+        prev.pieces += cartPieceQty(item);
+        stockNeed.set(key, prev);
+      });
+      for (const row of stockNeed.values()) {
+        const product = sellables.find((entry) =>
+          String(entry.productId || entry.id || '') === String(row.productId || '')
+          && String(entry.variantId || '') === String(row.variantId || '')
+        );
+        const available = product ? Number(visibleStockForProduct(product) || 0) : 0;
+        if (row.pieces <= available) continue;
+        toast.show(available <= 0
+          ? `${row.name} is out of stock at this branch.`
+          : `${row.name}: only ${available} left at this branch.`, { type: 'error' });
+        return;
+      }
       if (easyBuyEnabled) {
         const creditPaymentsTotal = payments.reduce((sum, payment) => sum + (Number(payment.amount) || 0), 0);
         const creditPaidNow = Math.max(0, Number(easyBuyAmountPaidNow || 0));
