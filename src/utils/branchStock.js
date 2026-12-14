@@ -18,7 +18,7 @@ export function getInventoryStockMap(entity, inventoryType = 'retail') {
   if (!entity || typeof entity !== 'object') return {};
   const kind = String(inventoryType || 'retail').toLowerCase();
   if (kind === 'warehouse') return entity.warehouseStockByBranch || {};
-  if (kind === 'wholesale') return entity.wholesaleStockByBranch || entity.stockByBranch || {};
+  if (kind === 'wholesale') return entity.wholesaleStockByBranch || {};
   return entity.stockByBranch || {};
 }
 

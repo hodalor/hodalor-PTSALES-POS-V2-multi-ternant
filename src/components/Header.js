@@ -74,6 +74,14 @@ function Header({ onToggleSidebar, sidebarCollapsed = false }) {
   const pageBranchName = pageBranches.find((branch) => String(branch.id) === String(pageBranchId))?.name
     || currentBranch?.name
     || '';
+  const isPosPage = location.pathname === '/pos'
+    || location.pathname === '/wholesale-pos'
+    || location.pathname === '/warehouse-pos';
+  useEffect(() => {
+    if (!canChangeBranch || !isPosPage || !pageBranchId) return;
+    if (String(pageBranchId) === String(currentBranchId || '')) return;
+    dispatch(setCurrentBranch(pageBranchId));
+  }, [canChangeBranch, currentBranchId, dispatch, isPosPage, pageBranchId]);
   const canResetOwnPassword = ['admin', 'superadmin'].includes(roleLower) || (Array.isArray(auth.grants) && auth.grants.includes('reset_own_password'));
   const expiryTs = settings?.subscriptionExpiresAt ? new Date(settings.subscriptionExpiresAt).getTime() : 0;
   const isPermanent = !!settings?.subscriptionPermanent;
@@ -393,8 +401,10 @@ function Header({ onToggleSidebar, sidebarCollapsed = false }) {
         </button>
         {canChangeBranch ? (
           <BranchSelect
-            value={pageInventoryType && pageBranches.length ? pageBranchId : currentBranchId}
-            overrideBranches={pageInventoryType && pageBranches.length ? pageBranches : null}
+            value={pageInventoryType ? pageBranchId : currentBranchId}
+            overrideBranches={pageInventoryType ? pageBranches : null}
+            groupByType={pageInventoryType ? false : null}
+            showTypeLabel={pageInventoryType ? false : null}
             onChange={id => { if (id) dispatch(setCurrentBranch(id)); }}
             className="select topbar-branch-select"
           />

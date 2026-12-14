@@ -512,6 +512,16 @@ function PosPage({ mode = 'retail' }) {
     });
   }, [allowedPriceTiers, cart.items, cartScope, dispatch, initialPriceTier, selectedPriceTier]);
   const sellables = useMemo(() => {
+    const onlyThisBranch = (map) => {
+      const id = String(stockBranchId || '').trim();
+      if (!id || !map || typeof map !== 'object') return {};
+      const source = typeof map.get === 'function' ? Object.fromEntries(map) : map;
+      const raw = Object.prototype.hasOwnProperty.call(source, id)
+        ? source[id]
+        : source[Object.keys(source).find((key) => String(key || '').trim() === id)];
+      const qty = Number(raw || 0);
+      return { [id]: Number.isFinite(qty) && qty > 0 ? qty : 0 };
+    };
     const out = [];
     products.forEach(p => {
       const basePrices = {
@@ -546,9 +556,9 @@ function PosPage({ mode = 'retail' }) {
             taxAmount: normalizedTax.taxAmount,
             image: v.image || p.image,
             category: p.category || '',
-            stockByBranch: v.stockByBranch || {},
-            wholesaleStockByBranch: v.wholesaleStockByBranch || {},
-            warehouseStockByBranch: v.warehouseStockByBranch || {},
+            stockByBranch: inventoryType === 'retail' ? onlyThisBranch(v.stockByBranch) : {},
+            wholesaleStockByBranch: inventoryType === 'wholesale' ? onlyThisBranch(v.wholesaleStockByBranch) : {},
+            warehouseStockByBranch: inventoryType === 'warehouse' ? onlyThisBranch(v.warehouseStockByBranch) : {},
             lowStock: inventoryType === 'wholesale'
               ? Number(p.wholesaleLowStock != null ? p.wholesaleLowStock : (p.lowStock || 0))
               : inventoryType === 'warehouse'
@@ -572,7 +582,9 @@ function PosPage({ mode = 'retail' }) {
           prices: basePrices,
           taxRatePercent: normalizedTax.taxRatePercent,
           taxAmount: normalizedTax.taxAmount,
-          stockByBranch: inventoryType === 'wholesale' ? (p.wholesaleStockByBranch || {}) : inventoryType === 'warehouse' ? (p.warehouseStockByBranch || {}) : (p.stockByBranch || {}),
+          stockByBranch: inventoryType === 'retail' ? onlyThisBranch(p.stockByBranch) : {},
+          wholesaleStockByBranch: inventoryType === 'wholesale' ? onlyThisBranch(p.wholesaleStockByBranch) : {},
+          warehouseStockByBranch: inventoryType === 'warehouse' ? onlyThisBranch(p.warehouseStockByBranch) : {},
           lowStock: inventoryType === 'wholesale'
             ? Number(p.wholesaleLowStock != null ? p.wholesaleLowStock : (p.lowStock || 0))
             : inventoryType === 'warehouse'
@@ -584,7 +596,7 @@ function PosPage({ mode = 'retail' }) {
       }
     });
     return out;
-  }, [allowedPriceTiers, initialPriceTier, inventoryType, products, selectedPriceTier]);
+  }, [allowedPriceTiers, initialPriceTier, inventoryType, products, selectedPriceTier, stockBranchId]);
   const [serializedCountVersion, setSerializedCountVersion] = useState(0);
   const categoryOptions = useMemo(() => (
     Array.from(new Set(sellables.map((item) => String(item.category || '').trim()).filter(Boolean)))
