@@ -670,7 +670,8 @@ r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], 'add_sales'), async
         qty: it.qty,
         unitIds: it.soldUnitIds,
         reservationToken: String(payload.reservationToken || ''),
-        purpose: 'sale'
+        purpose: 'sale',
+        label: it.name || p.name
       });
       let availableQty = prev;
       if (normalizeTrackType(p.trackType) === 'serialized' && availableQty < it.qty) {
@@ -815,7 +816,8 @@ r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], 'add_sales'), async
           qty: componentQty,
           unitIds: chosenIds,
           reservationToken: String(payload.reservationToken || ''),
-          purpose: 'sale'
+          purpose: 'sale',
+          label: component.name || p.name
         });
         const prev = getMapQty(target.container, branchId);
         let availableQty = prev;

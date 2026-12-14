@@ -109,7 +109,8 @@ export async function assertOutgoingSerializedAvailability({
   reservationToken = '',
   excludeWholesaleOperationId = '',
   excludeTransferRequestId = '',
-  purpose = 'transfer'
+  purpose = 'transfer',
+  label = ''
 } = {}) {
   const requestedIds = asStringArray(unitIds);
   if (requestedIds.length === 0) return { lockedUnitIds: [] };
@@ -143,13 +144,16 @@ export async function assertOutgoingSerializedAvailability({
     if (row) unavailableRows.push(row);
   });
   if (unavailableIds.length > 0) {
-    throw buildUnavailableUnitError(
-      purpose === 'sale'
-        ? 'Some serialized units are unavailable for sale because they are already in transit or no longer in stock'
-        : 'Some serialized units are unavailable for transfer',
-      unavailableRows,
-      unavailableIds
-    );
+    const who = String(label || '').trim() || 'This product';
+    const held = unavailableIds.filter((id) => lockedSet.has(String(id)));
+    const message = purpose === 'sale'
+      ? (held.length > 0
+        ? `${who}: ${held.length} already in transit or waiting for a stock decrease and cannot be sold.`
+        : `${who} is no longer in stock at this branch.`)
+      : (held.length > 0
+        ? `${who}: ${held.length} already in transit or waiting for a stock decrease.`
+        : `${who} is not available to transfer.`);
+    throw buildUnavailableUnitError(message, unavailableRows, unavailableIds);
   }
   return {
     lockedUnitIds: locks.unitIdsLocked
@@ -165,7 +169,8 @@ export async function assertOutgoingQuantityAvailability({
   qty = 0,
   excludeWholesaleOperationId = '',
   excludeTransferRequestId = '',
-  purpose = 'transfer'
+  purpose = 'transfer',
+  label = ''
 } = {}) {
   const target = getStockTarget(product, variantId, inventoryType);
   if (!target) {
@@ -190,12 +195,25 @@ export async function assertOutgoingQuantityAvailability({
     excludeTransferRequestId
   });
   const availableStock = Math.max(0, Number(currentStock || 0) - Number(locks.quantityLocked || 0));
-  if (availableStock < Math.max(0, Number(qty || 0))) {
-    const error = new Error(
-      purpose === 'sale'
-        ? 'Some quantity is already in transit or awaiting stock decrease approval and cannot be sold'
-        : 'Insufficient available stock after accounting for in-transit items'
-    );
+  const asked = Math.max(0, Number(qty || 0));
+  const held = Number(locks.quantityLocked || 0);
+  if (availableStock < asked) {
+    const who = String(label || product?.name || '').trim() || 'This product';
+    let message;
+    if (held > 0) {
+      message = purpose === 'sale'
+        ? `${who}: ${held} already in transit or waiting for a stock decrease. ${availableStock} can be sold here.`
+        : `${who}: ${held} already in transit or waiting for a stock decrease. ${availableStock} are free to move.`;
+    } else if (availableStock <= 0) {
+      message = purpose === 'sale'
+        ? `${who} is out of stock at this branch.`
+        : `${who} is out of stock at the sending branch.`;
+    } else {
+      message = purpose === 'sale'
+        ? `${who}: only ${availableStock} left at this branch.`
+        : `${who}: only ${availableStock} are free to move.`;
+    }
+    const error = new Error(message);
     error.status = 409;
     error.currentStock = Number(currentStock || 0);
     error.lockedQty = Number(locks.quantityLocked || 0);
@@ -221,7 +239,8 @@ export async function assertOutgoingAvailability({
   reservationToken = '',
   excludeWholesaleOperationId = '',
   excludeTransferRequestId = '',
-  purpose = 'transfer'
+  purpose = 'transfer',
+  label = ''
 } = {}) {
   if (normalizeTrackType(product?.trackType) === 'serialized') {
     return assertOutgoingSerializedAvailability({
@@ -233,7 +252,8 @@ export async function assertOutgoingAvailability({
       reservationToken,
       excludeWholesaleOperationId,
       excludeTransferRequestId,
-      purpose
+      purpose,
+      label
     });
   }
   return assertOutgoingQuantityAvailability({
@@ -245,6 +265,7 @@ export async function assertOutgoingAvailability({
     qty,
     excludeWholesaleOperationId,
     excludeTransferRequestId,
-    purpose
+    purpose,
+    label
   });
 }
