@@ -5,7 +5,7 @@ import CreditSale from '../models/CreditSale.js';
 import Customer from '../models/Customer.js';
 import Sale from '../models/Sale.js';
 import Approval from '../models/Approval.js';
-import { requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
+import { POS_SELL_GRANTS, requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
 import { createApprovalForReference } from '../utils/approvalWorkflow.js';
 import { computeCreditStatus, customerRankFromScore, refreshCreditSaleStatus, updateCustomerCreditMetrics } from '../utils/credit.js';
 import { archiveLiveDocument } from '../utils/superBin.js';
@@ -268,7 +268,7 @@ r.get('/customers', async (req, res) => {
   res.json(rows);
 });
 
-r.post('/repayments', requireRoleOrPerm(['Admin', 'Manager', 'Cashier'], 'add_sales'), async (req, res) => {
+r.post('/repayments', requireRoleOrPerm(['Admin', 'Manager', 'Cashier'], POS_SELL_GRANTS), async (req, res) => {
   const body = req.body || {};
   try {
     validateEnforced(creditRepaymentCreateSchema, body, {

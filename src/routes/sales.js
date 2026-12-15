@@ -11,7 +11,7 @@ import Customer from '../models/Customer.js';
 import CreditSale from '../models/CreditSale.js';
 import DiscountApproval from '../models/DiscountApproval.js';
 import ProductUnit from '../models/ProductUnit.js';
-import { requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
+import { POS_SELL_GRANTS, requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
 import mongoose from 'mongoose';
 import { getMapQty, getStockTarget, markInventoryModified, resolveTierPrice, setMapQty } from '../utils/inventory.js';
 import { consumeCostLots } from '../utils/costLots.js';
@@ -361,7 +361,7 @@ r.patch('/:id/credit-package', requireRoleOrPerm(['Admin'], 'backdate_sales'), a
   res.json(normalizeSaleFinancials(sale?.toObject ? sale.toObject() : sale));
 });
 
-r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], 'add_sales'), async (req, res) => {
+r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], POS_SELL_GRANTS), async (req, res) => {
   const payload = req.body || {};
   try {
     validateEnforced(saleCreateSchema, payload, {

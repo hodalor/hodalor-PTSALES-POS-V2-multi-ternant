@@ -465,7 +465,7 @@ async function nextNumber() {
   return `${prefix}${String(seq).padStart(3, '0')}`;
 }
 
-r.get('/', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
+r.get('/', requireRoleOrPerm(['Admin', 'SuperAdmin', 'Manager', 'Director'], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
   const query = {};
   if (req.query.status) query.status = String(req.query.status);
   if (req.query.branchId) query.branchId = String(req.query.branchId);
@@ -478,7 +478,7 @@ r.get('/', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) =>
   }));
 });
 
-r.get('/:id', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
+r.get('/:id', requireRoleOrPerm(['Admin', 'SuperAdmin', 'Manager', 'Director'], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
   const count = await StockCount.findById(req.params.id);
   if (!count) return res.status(404).json({ error: 'Stock count not found' });
   const grants = await grantsOf(req);
@@ -487,7 +487,7 @@ r.get('/:id', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res)
   res.json(present(count));
 });
 
-r.post('/', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
+r.post('/', requireRoleOrPerm(['Admin', 'SuperAdmin', 'Manager', 'Director'], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
   try {
     const branchId = String(req.body?.branchId || '').trim();
     if (!branchId) return res.status(400).json({ error: 'Choose a branch' });
@@ -532,7 +532,7 @@ r.post('/', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) =
   }
 });
 
-r.patch('/:id/lines', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
+r.patch('/:id/lines', requireRoleOrPerm(['Admin', 'SuperAdmin', 'Manager', 'Director'], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
   const count = await StockCount.findById(req.params.id);
   if (!count) return res.status(404).json({ error: 'Stock count not found' });
   const grants = await grantsOf(req);
@@ -564,7 +564,7 @@ r.patch('/:id/lines', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (r
   res.json(present(count));
 });
 
-r.post('/:id/pause', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
+r.post('/:id/pause', requireRoleOrPerm(['Admin', 'SuperAdmin', 'Manager', 'Director'], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
   const count = await StockCount.findById(req.params.id);
   if (!count) return res.status(404).json({ error: 'Stock count not found' });
   const grants = await grantsOf(req);
@@ -577,7 +577,7 @@ r.post('/:id/pause', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (re
   res.json(present(count));
 });
 
-r.post('/:id/resume', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
+r.post('/:id/resume', requireRoleOrPerm(['Admin', 'SuperAdmin', 'Manager', 'Director'], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
   const count = await StockCount.findById(req.params.id);
   if (!count) return res.status(404).json({ error: 'Stock count not found' });
   const grants = await grantsOf(req);
@@ -589,7 +589,7 @@ r.post('/:id/resume', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (r
   res.json(present(count));
 });
 
-r.post('/:id/submit', requireRoleOrPerm([], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
+r.post('/:id/submit', requireRoleOrPerm(['Admin', 'SuperAdmin', 'Manager', 'Director'], STOCK_COUNT_ACCESS_GRANTS), async (req, res) => {
   const count = await StockCount.findById(req.params.id);
   if (!count) return res.status(404).json({ error: 'Stock count not found' });
   const grants = await grantsOf(req);

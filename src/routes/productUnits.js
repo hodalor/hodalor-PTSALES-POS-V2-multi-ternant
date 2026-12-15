@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import ProductUnit from '../models/ProductUnit.js';
 import Audit from '../models/Audit.js';
-import { requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
+import { POS_SELL_GRANTS, requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
 import { createSerializedUnits, listSerializedUnits, releaseSerializedUnits, reserveSerializedUnit, resolveInventoryTypeFromBranch, transferSerializedUnits } from '../utils/productUnits.js';
 import mongoose from 'mongoose';
 import { safeErrorMessage, safeErrorStatus } from '../utils/safeError.js';
@@ -76,7 +76,7 @@ r.post('/bulk-create', requireRoleOrPerm(['Admin', 'Manager', 'Inventory Staff']
   }
 });
 
-r.post('/reserve', requireRoleOrPerm(['Admin', 'Manager', 'Cashier', 'Inventory Staff'], 'add_sales'), async (req, res) => {
+r.post('/reserve', requireRoleOrPerm(['Admin', 'Manager', 'Cashier', 'Inventory Staff'], POS_SELL_GRANTS), async (req, res) => {
   const payload = req.body || {};
   try {
     const inventoryType = payload.inventoryType ? String(payload.inventoryType) : await resolveInventoryTypeFromBranch(payload.branchId, 'retail');
@@ -95,7 +95,7 @@ r.post('/reserve', requireRoleOrPerm(['Admin', 'Manager', 'Cashier', 'Inventory 
   }
 });
 
-r.post('/scan-imei', requireRoleOrPerm(['Admin', 'Manager', 'Cashier', 'Inventory Staff'], 'add_sales'), async (req, res) => {
+r.post('/scan-imei', requireRoleOrPerm(['Admin', 'Manager', 'Cashier', 'Inventory Staff'], POS_SELL_GRANTS), async (req, res) => {
   const payload = req.body || {};
   const code = String(payload.imei || payload.code || '').trim();
   if (!code) return res.status(400).json({ error: 'Missing IMEI or serial number' });
@@ -115,7 +115,7 @@ r.post('/scan-imei', requireRoleOrPerm(['Admin', 'Manager', 'Cashier', 'Inventor
   }
 });
 
-r.post('/release', requireRoleOrPerm(['Admin', 'Manager', 'Cashier', 'Inventory Staff'], 'add_sales'), async (req, res) => {
+r.post('/release', requireRoleOrPerm(['Admin', 'Manager', 'Cashier', 'Inventory Staff'], POS_SELL_GRANTS), async (req, res) => {
   try {
     const rows = await releaseSerializedUnits({
       unitIds: Array.isArray(req.body?.unitIds) ? req.body.unitIds : [],

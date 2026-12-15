@@ -53,6 +53,14 @@ export function requireSuperAdmin(req, res, next) {
   return res.status(403).json({ error: 'SuperAdmin only' });
 }
 
+export const POS_SELL_GRANTS = [
+  'add_sales',
+  'view_pos',
+  'see_pos',
+  'view_wholesale_pos',
+  'view_warehouse_pos'
+];
+
 export function requireRole(roles = []) {
   const set = new Set((roles || []).map(r => String(r || '').toLowerCase()));
   return (req, res, next) => {
@@ -69,8 +77,10 @@ export function requireRoleOrPerm(roles = [], perm = '') {
   return async (req, res, next) => {
     const role = String(req.user?.role || '').toLowerCase();
     if (isMasterSuperAdmin(req.user, req.tenantId)) return next();
+    // Tenant admin matches userHasPerm: they can open every tenant page, so the API must not 403 them
+    // just because a route listed grants and forgot to include Admin in roles (stock count did this).
+    if (role === 'admin' || role === 'superadmin') return next();
     if (perms.length === 0 && set.has(role)) return next();
-    if (perms.length > 0 && role === 'admin' && set.has(role)) return next();
     const grants = Array.isArray(req.user?.grants) ? req.user.grants : [];
     if (perms.length > 0 && perms.some(p => grants.includes(p))) return next();
     if (perms.length > 0) {

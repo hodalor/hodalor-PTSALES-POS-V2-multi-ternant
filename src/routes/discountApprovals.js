@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import DiscountApproval from '../models/DiscountApproval.js';
 import Audit from '../models/Audit.js';
-import { requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
+import { POS_SELL_GRANTS, requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
 
 const r = Router();
 
@@ -109,7 +109,7 @@ function applyReviewedDiscount(row, requestedDiscount) {
   };
 }
 
-r.get('/', requireRoleOrPerm(['Admin', 'Manager', 'Cashier'], ['add_sales', 'approve_discount_sales']), async (req, res) => {
+r.get('/', requireRoleOrPerm(['Admin', 'Manager', 'Cashier'], [...POS_SELL_GRANTS, 'approve_discount_sales']), async (req, res) => {
   const query = {};
   if (req.query.status) {
     const requestedStatus = String(req.query.status || '');
@@ -135,14 +135,14 @@ r.get('/', requireRoleOrPerm(['Admin', 'Manager', 'Cashier'], ['add_sales', 'app
   res.json(filtered);
 });
 
-r.get('/:id', requireRoleOrPerm(['Admin', 'Manager', 'Cashier'], ['add_sales', 'approve_discount_sales']), async (req, res) => {
+r.get('/:id', requireRoleOrPerm(['Admin', 'Manager', 'Cashier'], [...POS_SELL_GRANTS, 'approve_discount_sales']), async (req, res) => {
   const row = await DiscountApproval.findById(req.params.id).lean();
   if (!row) return res.status(404).json({ error: 'Discount request not found' });
   if (!canSeeRow(req.user, row)) return res.status(403).json({ error: 'Forbidden' });
   res.json(row);
 });
 
-r.post('/request', requireRoleOrPerm(['Admin', 'Manager', 'Cashier'], 'add_sales'), async (req, res) => {
+r.post('/request', requireRoleOrPerm(['Admin', 'Manager', 'Cashier'], POS_SELL_GRANTS), async (req, res) => {
   const payload = req.body?.salePayload || {};
   const discount = Math.max(0, Number(payload?.discount || 0));
   const items = Array.isArray(payload?.items) ? payload.items : [];
@@ -275,7 +275,7 @@ r.post('/:id/reject', requireRoleOrPerm(['Admin', 'Manager', 'SuperAdmin'], 'app
   res.json(row);
 });
 
-r.post('/:id/cancel', requireRoleOrPerm(['Admin', 'Manager', 'Cashier'], ['add_sales', 'approve_discount_sales']), async (req, res) => {
+r.post('/:id/cancel', requireRoleOrPerm(['Admin', 'Manager', 'Cashier'], [...POS_SELL_GRANTS, 'approve_discount_sales']), async (req, res) => {
   const row = await DiscountApproval.findById(req.params.id);
   if (!row) return res.status(404).json({ error: 'Discount request not found' });
   if (!canSeeRow(req.user, row)) return res.status(403).json({ error: 'Forbidden' });
