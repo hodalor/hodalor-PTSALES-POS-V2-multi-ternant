@@ -246,76 +246,78 @@ class DashboardScreen extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 12),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: PtCard(
-                  onTap: onOpenInventory,
-                  child: Row(
-                    children: [
-                      const SoftIcon(
-                        icon: Icons.inventory_2_rounded,
-                        color: AppColors.purple,
-                        background: AppColors.purpleSoft,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('Inventory', style: TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600, fontSize: 12)),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerLeft,
-                              child: Text(snap.stockValue, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
-                            ),
-                            const Text('Stock Value', style: TextStyle(color: AppColors.muted, fontSize: 12)),
-                          ],
+        if (access.canInventory) ...[
+          const SizedBox(height: 12),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: PtCard(
+                    onTap: onOpenInventory,
+                    child: Row(
+                      children: [
+                        const SoftIcon(
+                          icon: Icons.inventory_2_rounded,
+                          color: AppColors.purple,
+                          background: AppColors.purpleSoft,
                         ),
-                      ),
-                      const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
-                    ],
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('Inventory', style: TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600, fontSize: 12)),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(snap.stockValue, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+                              ),
+                              const Text('Stock Value', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+                            ],
+                          ),
+                        ),
+                        const Icon(Icons.chevron_right_rounded, color: AppColors.muted),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: PtCard(
-                  onTap: onOpenInventory,
-                  child: Row(
-                    children: [
-                      const SoftIcon(
-                        icon: Icons.warning_rounded,
-                        color: Color(0xFFA16207),
-                        background: AppColors.goldSoft,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Text(snap.lowStockCount, style: const TextStyle(color: Color(0xFFA16207), fontWeight: FontWeight.w800, fontSize: 20)),
-                                const SizedBox(width: 6),
-                                const Icon(Icons.chevron_right_rounded, color: AppColors.muted, size: 18),
-                              ],
-                            ),
-                            const Text('Low Stock Items', style: TextStyle(color: AppColors.muted, fontSize: 12, fontWeight: FontWeight.w600)),
-                          ],
+                const SizedBox(width: 10),
+                Expanded(
+                  child: PtCard(
+                    onTap: onOpenInventory,
+                    child: Row(
+                      children: [
+                        const SoftIcon(
+                          icon: Icons.warning_rounded,
+                          color: Color(0xFFA16207),
+                          background: AppColors.goldSoft,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(snap.lowStockCount, style: const TextStyle(color: Color(0xFFA16207), fontWeight: FontWeight.w800, fontSize: 20)),
+                                  const SizedBox(width: 6),
+                                  const Icon(Icons.chevron_right_rounded, color: AppColors.muted, size: 18),
+                                ],
+                              ),
+                              const Text('Low Stock Items', style: TextStyle(color: AppColors.muted, fontSize: 12, fontWeight: FontWeight.w600)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
+        ],
         const SizedBox(height: 12),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),

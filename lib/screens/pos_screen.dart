@@ -2,14 +2,12 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/snapshot.dart';
 import '../state/app_session.dart';
 import '../theme/app_colors.dart';
 import '../utils/access.dart';
-import '../widgets/app_chrome.dart';
 import '../widgets/common.dart';
 import 'approvals_screen.dart';
 
@@ -80,7 +78,9 @@ class _PosScreenState extends State<PosScreen> {
 
   String get _branchId {
     if (session.currentBranchId.isNotEmpty) return session.currentBranchId;
-    return (session.visibleBranches.isEmpty ? '' : (session.visibleBranches.first['id'] ?? '').toString());
+    if (session.visibleBranches.isEmpty) return '';
+    final first = session.visibleBranches.first;
+    return (first['id'] ?? first['_id'] ?? '').toString();
   }
 
   Map<String, dynamic>? get _branch => session.branchById(_branchId) ?? session.currentBranch;
@@ -92,9 +92,6 @@ class _PosScreenState extends State<PosScreen> {
     super.initState();
     _search.addListener(() => setState(() {}));
     _loadHeld();
-    if (session.currentBranchId.isEmpty && session.visibleBranches.isNotEmpty) {
-      session.setBranchId((session.visibleBranches.first['id'] ?? '').toString());
-    }
   }
 
   @override
@@ -774,12 +771,12 @@ class _PosScreenState extends State<PosScreen> {
             ),
             for (final branch in session.visibleBranches)
               ListTile(
-                title: Text((branch['name'] ?? branch['id'] ?? '').toString()),
+                title: Text((branch['name'] ?? branch['id'] ?? branch['_id'] ?? '').toString()),
                 subtitle: Text((branch['branchType'] ?? 'retail').toString()),
-                trailing: (branch['id'] ?? '').toString() == _branchId
+                trailing: (branch['id'] ?? branch['_id'] ?? '').toString() == _branchId
                     ? const Icon(Icons.check_rounded, color: AppColors.primary)
                     : null,
-                onTap: () => Navigator.pop(context, (branch['id'] ?? '').toString()),
+                onTap: () => Navigator.pop(context, (branch['id'] ?? branch['_id'] ?? '').toString()),
               ),
           ],
         ),

@@ -278,7 +278,18 @@ class AppSession extends ChangeNotifier {
         if (raw is Map) Map<String, dynamic>.from(raw),
     ];
     final roleLower = role.toLowerCase();
+    final isCashier = roleLower == 'cashier';
     final canChange = ['admin', 'manager', 'branch manager', 'superadmin'].contains(roleLower);
+    if (isCashier) {
+      final ids = <String>{
+        userBranchId,
+        if (assignedBranches is List) ...assignedBranches.map((item) => item.toString()),
+      }..remove('');
+      if (ids.isEmpty) return rows;
+      return rows
+          .where((branch) => ids.contains((branch['id'] ?? branch['_id'] ?? '').toString()))
+          .toList();
+    }
     if (canChange || assignedBranches == 'all') return rows;
     final ids = <String>{
       userBranchId,
@@ -317,13 +328,19 @@ class AppSession extends ChangeNotifier {
       return;
     }
     final cashierLocked = role.toLowerCase() == 'cashier';
-    var match = branchById(currentBranchId) ?? branchById(userBranchId) ?? visible.first;
-    currentBranchId = (match['id'] ?? match['_id'] ?? '').toString();
-    if (cashierLocked || selectedBranch == 'All Branches') {
-      if (cashierLocked) selectedBranch = (match['name'] ?? 'Branch').toString();
-    } else {
-      selectedBranch = (match['name'] ?? selectedBranch).toString();
+    if (cashierLocked) {
+      final match = branchById(userBranchId) ?? branchById(currentBranchId) ?? visible.first;
+      currentBranchId = (match['id'] ?? match['_id'] ?? '').toString();
+      selectedBranch = (match['name'] ?? 'Branch').toString();
+      return;
     }
+    if (selectedBranch == 'All Branches') {
+      currentBranchId = '';
+      return;
+    }
+    final match = branchById(currentBranchId) ?? visible.first;
+    currentBranchId = (match['id'] ?? match['_id'] ?? '').toString();
+    selectedBranch = (match['name'] ?? selectedBranch).toString();
   }
 
   void setBranch(String value) {

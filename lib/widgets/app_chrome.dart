@@ -193,6 +193,9 @@ class PtBottomNav extends StatelessWidget {
   final int index;
   final ValueChanged<int> onChanged;
   final List<NavSpec> items;
+
+  @override
+  Widget build(BuildContext context) {
     return Container(
       decoration: const BoxDecoration(
         color: Colors.white,
@@ -302,14 +305,15 @@ class AppDrawer extends StatelessWidget {
                   onOpen?.call('Analysis');
                 },
               ),
-              _DrawerLink(
-                icon: Icons.inventory_2_rounded,
-                label: 'Inventory',
-                onTap: () {
-                  Navigator.pop(context);
-                  onOpen?.call('Inventory');
-                },
-              ),
+              if (Access(session).canInventory)
+                _DrawerLink(
+                  icon: Icons.inventory_2_rounded,
+                  label: 'Inventory',
+                  onTap: () {
+                    Navigator.pop(context);
+                    onOpen?.call('Inventory');
+                  },
+                ),
               _DrawerLink(
                 icon: Icons.storefront_rounded,
                 label: 'Branches',
