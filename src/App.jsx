@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { LOGIN_URL } from './config';
 import OnboardPage from './OnboardPage';
+import LegalPage from './LegalPage';
+import SiteFooter from './SiteFooter';
 
 const CATALOG = [
   {
@@ -185,7 +187,11 @@ export default function App() {
     setDecisionNote('');
   }
 
-  if (route === '/start' || route === '/start/') return <OnboardPage />;
+  const path = route.replace(/\/+$/, '') || '/';
+  if (path === '/start') return <OnboardPage />;
+  if (path === '/privacy') return <LegalPage kind="privacy" />;
+  if (path === '/terms') return <LegalPage kind="terms" />;
+  if (path === '/delete') return <LegalPage kind="delete" />;
 
   return (
     <div className="site">
@@ -497,14 +503,7 @@ export default function App() {
         </section>
       </main>
 
-      <footer className="foot">
-        <img src="/byznova-logo.png" alt="BYZNOVA" />
-        <p>BYZNOVA POS for retail, wholesale, and warehouse teams.</p>
-        <span className="foot-links">
-          <a href="/start">Start free</a>
-          <a href={LOGIN_URL}>Log in</a>
-        </span>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

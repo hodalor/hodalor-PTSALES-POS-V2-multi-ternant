@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { GoogleAuthProvider, RecaptchaVerifier, signInWithPhoneNumber, signInWithPopup } from 'firebase/auth';
 import { firebaseAuth } from './firebase';
 import { API_URL, LOGIN_URL } from './config';
+import SiteFooter from './SiteFooter';
 
 const TENANT_EXAMPLE = 'ama-shop';
 const USERNAME_EXAMPLE = 'ama.admin';
@@ -392,6 +393,7 @@ export default function OnboardPage() {
           <div id="recaptcha" />
         </section>
       </main>
+      <SiteFooter />
     </div>
   );
 }
