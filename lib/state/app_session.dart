@@ -28,6 +28,7 @@ class AppSession extends ChangeNotifier {
 
   List<dynamic> sales = const [];
   List<dynamic> products = const [];
+  List<dynamic> unitCounts = const [];
   List<dynamic> branches = const [];
   List<dynamic> expenses = const [];
   List<dynamic> approvals = const [];
@@ -120,21 +121,24 @@ class AppSession extends ChangeNotifier {
       notifyListeners();
     }
     try {
-      Future<List<dynamic>> listOrEmpty(String path, {Map<String, String>? query}) async {
+      String? failure;
+      Future<List<dynamic>> listOrEmpty(String path, {Map<String, String>? query, bool required = false}) async {
         try {
           final data = await client.request(path, query: query);
           if (data is List) return List<dynamic>.from(data);
           if (data is Map && data['data'] is List) return List<dynamic>.from(data['data'] as List);
+          if (data is Map && data['rows'] is List) return List<dynamic>.from(data['rows'] as List);
           return <dynamic>[];
-        } catch (_) {
+        } catch (e) {
+          if (required) failure ??= e.toString();
           return <dynamic>[];
         }
       }
 
       final results = await Future.wait([
-        listOrEmpty('/api/sales', query: {'limit': '500', 'days': '30'}),
-        listOrEmpty('/api/products'),
-        listOrEmpty('/api/branches'),
+        listOrEmpty('/api/sales', query: _salesQuery(), required: true),
+        listOrEmpty('/api/products', required: true),
+        listOrEmpty('/api/branches', required: true),
         client.request('/api/settings').then<dynamic>((v) => v).catchError((_) => null),
         listOrEmpty('/api/expenses'),
         listOrEmpty('/api/approvals'),
@@ -148,6 +152,7 @@ class AppSession extends ChangeNotifier {
         listOrEmpty('/api/credits/repayments'),
         listOrEmpty('/api/credits/customers'),
         listOrEmpty('/api/credits/sales'),
+        listOrEmpty('/api/product-units/counts'),
       ]);
       sales = results[0] as List<dynamic>;
       products = results[1] as List<dynamic>;
@@ -170,9 +175,10 @@ class AppSession extends ChangeNotifier {
         results[14] as List<dynamic>,
         results[15] as List<dynamic>,
       );
+      unitCounts = results[16] as List<dynamic>;
       unreadNotifications = pendingApprovals;
       _rebuild();
-      syncError = null;
+      syncError = failure;
     } catch (e) {
       syncError = e.toString();
     } finally {
@@ -190,6 +196,7 @@ class AppSession extends ChangeNotifier {
       settings: settings,
       selectedBranch: selectedBranch,
       period: period,
+      unitCounts: unitCounts,
     );
   }
 
@@ -197,6 +204,24 @@ class AppSession extends ChangeNotifier {
     period = next;
     _rebuild();
     notifyListeners();
+    refresh(silent: true);
+  }
+
+  Map<String, String> _salesQuery() {
+    final start = period.previous.from;
+    final end = period.to;
+    String ymd(DateTime dt) {
+      final local = dt.toLocal();
+      final month = local.month.toString().padLeft(2, '0');
+      final day = local.day.toString().padLeft(2, '0');
+      return '${local.year}-$month-$day';
+    }
+
+    return {
+      'from': ymd(start),
+      'to': ymd(end),
+      'limit': '8000',
+    };
   }
 
   void _startPolling() {
@@ -214,6 +239,7 @@ class AppSession extends ChangeNotifier {
     grants = const [];
     sales = const [];
     products = const [];
+    unitCounts = const [];
     branches = const [];
     expenses = const [];
     approvals = const [];

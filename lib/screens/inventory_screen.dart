@@ -48,22 +48,23 @@ class InventoryScreen extends StatelessWidget {
               ),
               _InvKpi(
                 icon: Icons.warning_rounded,
-                iconColor: AppColors.red,
-                iconBg: AppColors.redSoft,
-                color: const Color(0xFFFEF2F2),
+                iconColor: const Color(0xFFA16207),
+                iconBg: AppColors.goldSoft,
+                color: const Color(0xFFFEF9C3),
                 label: 'Low Stock',
                 value: snap.lowStockCount,
                 hint: 'Items',
-                valueColor: AppColors.red,
+                valueColor: const Color(0xFFA16207),
               ),
               _InvKpi(
                 icon: Icons.inventory_2_outlined,
-                iconColor: AppColors.purple,
-                iconBg: AppColors.purpleSoft,
-                color: const Color(0xFFF5F3FF),
+                iconColor: AppColors.red,
+                iconBg: AppColors.redSoft,
+                color: const Color(0xFFFEF2F2),
                 label: 'Out of Stock',
                 value: snap.outOfStockCount,
                 hint: 'Items',
+                valueColor: AppColors.red,
               ),
             ],
           ),
@@ -100,7 +101,10 @@ class InventoryScreen extends StatelessWidget {
                   Row(
                     children: [
                       DonutChart(
-                        slices: snap.categories,
+                        slices: [
+                          for (final cat in snap.categories)
+                            if (cat.percent > 0) cat,
+                        ],
                         centerValue: snap.totalStock,
                         centerLabel: 'Units',
                       ),

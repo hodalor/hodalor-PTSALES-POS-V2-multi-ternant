@@ -56,7 +56,7 @@ class BrandLogo extends StatelessWidget {
       width: size,
       height: size,
       decoration: BoxDecoration(
-        color: AppColors.primary,
+        color: resolved.isEmpty ? Colors.white : AppColors.primary,
         borderRadius: BorderRadius.circular(radius),
         boxShadow: const [
           BoxShadow(color: Color(0x332563EB), blurRadius: 10, offset: Offset(0, 4)),
@@ -65,26 +65,12 @@ class BrandLogo extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       alignment: Alignment.center,
       child: resolved.isEmpty
-          ? _LetterMark(size: size)
-          : _LogoImage(url: resolved, size: size, fallback: _LetterMark(size: size)),
-    );
-  }
-}
-
-class _LetterMark extends StatelessWidget {
-  const _LetterMark({required this.size});
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      'P',
-      style: TextStyle(
-        color: Colors.white,
-        fontWeight: FontWeight.w800,
-        fontSize: size * 0.52,
-        height: 1,
-      ),
+          ? Image.asset('assets/app_icon.png', width: size, height: size, fit: BoxFit.cover)
+          : _LogoImage(
+              url: resolved,
+              size: size,
+              fallback: Image.asset('assets/app_icon.png', width: size, height: size, fit: BoxFit.cover),
+            ),
     );
   }
 }

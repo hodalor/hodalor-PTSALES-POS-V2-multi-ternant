@@ -27,6 +27,7 @@ class AppSnapshot {
     required this.topProducts,
     required this.lowStock,
     required this.categories,
+    required this.salesCategories,
     required this.branchPerf,
     required this.branchStock,
     required this.branchNames,
@@ -65,6 +66,7 @@ class AppSnapshot {
   final List<ProductSale> topProducts;
   final List<LowStockItem> lowStock;
   final List<CategoryShare> categories;
+  final List<CategoryShare> salesCategories;
   final List<BranchPerf> branchPerf;
   final List<BranchPerf> branchStock;
   final List<String> branchNames;
@@ -105,6 +107,7 @@ class AppSnapshot {
       topProducts: const [],
       lowStock: const [],
       categories: const [],
+      salesCategories: const [],
       branchPerf: const [],
       branchStock: const [],
       branchNames: const ['All Branches'],
@@ -138,7 +141,10 @@ String formatDelta(num current, num previous) {
   return '$sign${pct.toStringAsFixed(1)}%';
 }
 
-DateTime dateOnly(DateTime dt) => DateTime(dt.year, dt.month, dt.day);
+DateTime dateOnly(DateTime dt) {
+  final local = dt.toLocal();
+  return DateTime(local.year, local.month, local.day);
+}
 
 AppSnapshot buildSnapshot({
   required List<dynamic> sales,
@@ -147,6 +153,7 @@ AppSnapshot buildSnapshot({
   Map<String, dynamic>? settings,
   String selectedBranch = 'All Branches',
   PeriodFilter? period,
+  List<dynamic> unitCounts = const [],
 }) {
   final range = period ?? PeriodFilter.today();
   final prior = range.previous;
@@ -174,9 +181,9 @@ AppSnapshot buildSnapshot({
   }
 
   DateTime? saleDate(dynamic sale) {
-    final raw = sale['saleCapturedAt'] ?? sale['recordedAt'] ?? sale['created_at'] ?? sale['createdAt'];
+    final raw = sale['created_at'] ?? sale['createdAt'] ?? sale['saleDateTime'] ?? sale['saleCapturedAt'] ?? sale['recordedAt'];
     if (raw == null) return null;
-    return DateTime.tryParse(raw.toString());
+    return DateTime.tryParse(raw.toString())?.toLocal();
   }
 
   bool inRange(DateTime? dt, PeriodFilter filter) {
@@ -300,7 +307,36 @@ AppSnapshot buildSnapshot({
       NamedAmount(name: entry.key, value: entry.value, label: formatMoney(entry.value, symbol)),
   ];
 
+  final productCategoryById = <String, String>{};
+  for (final raw in products) {
+    if (raw is! Map) continue;
+    final cat = (raw['category'] ?? '').toString().trim();
+    if (cat.isEmpty) continue;
+    final id = (raw['id'] ?? raw['_id'] ?? '').toString();
+    if (id.isNotEmpty) productCategoryById[id] = cat;
+  }
+
+  double countedUnits(Map product) {
+    final track = (product['trackType'] ?? 'quantity').toString();
+    if (track != 'serialized') return -1;
+    final id = (product['id'] ?? product['_id'] ?? '').toString();
+    if (id.isEmpty) return -1;
+    var qty = 0.0;
+    var matched = false;
+    for (final raw in unitCounts) {
+      if (raw is! Map) continue;
+      if ((raw['productId'] ?? '').toString() != id) continue;
+      final branch = (raw['branchId'] ?? '').toString();
+      if (selectedId != null && branch != selectedId) continue;
+      matched = true;
+      qty += (raw['count'] as num?)?.toDouble() ?? 0;
+    }
+    return matched ? qty : -1;
+  }
+
   double stockOf(Map product) {
+    final counted = countedUnits(product);
+    if (counted >= 0) return counted;
     var qty = 0.0;
     void addMap(dynamic raw) {
       if (raw is! Map) return;
@@ -355,19 +391,68 @@ AppSnapshot buildSnapshot({
         icon: Icons.inventory_2_rounded,
       ));
     }
-    final cat = (raw['category'] ?? 'Others').toString();
+    final catName = (raw['category'] ?? '').toString().trim();
+    final cat = catName.isEmpty ? 'Others' : catName;
     categoryUnits[cat] = (categoryUnits[cat] ?? 0) + qty;
   }
   lowItems.sort((a, b) => a.units.compareTo(b.units));
 
+  final configuredCategories = <String>[];
+  final rawCategories = settings?['categories'];
+  if (rawCategories is List) {
+    for (final item in rawCategories) {
+      final name = item.toString().trim();
+      if (name.isEmpty || configuredCategories.contains(name)) continue;
+      configuredCategories.add(name);
+      categoryUnits.putIfAbsent(name, () => 0);
+    }
+  }
   final catTotal = categoryUnits.values.fold<double>(0, (s, v) => s + v);
-  const palette = [AppColors.primary, AppColors.green, AppColors.amber, AppColors.purple, AppColors.pink];
-  final catEntries = categoryUnits.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+  const palette = [
+    AppColors.primary,
+    AppColors.green,
+    AppColors.amber,
+    AppColors.purple,
+    AppColors.pink,
+    AppColors.orange,
+    AppColors.red,
+  ];
+  final orderedCategoryNames = <String>[
+    ...configuredCategories,
+    ...categoryUnits.keys.where((name) => name.isNotEmpty && !configuredCategories.contains(name)),
+  ];
   final categories = <CategoryShare>[
-    for (var i = 0; i < catEntries.take(4).length; i++)
+    for (var i = 0; i < orderedCategoryNames.length; i++)
       CategoryShare(
-        label: catEntries[i].key.isEmpty ? 'Others' : catEntries[i].key,
-        percent: catTotal <= 0 ? 0 : ((catEntries[i].value / catTotal) * 100).round(),
+        label: orderedCategoryNames[i].isEmpty ? 'Others' : orderedCategoryNames[i],
+        percent: catTotal <= 0 ? 0 : ((categoryUnits[orderedCategoryNames[i]] ?? 0) / catTotal * 100).round(),
+        color: palette[i % palette.length],
+      ),
+  ];
+  final salesCategoryUnits = <String, double>{};
+  for (final sale in sales) {
+    if (sale is! Map || !inBranch(sale) || !inRange(saleDate(sale), range)) continue;
+    final items = sale['items'];
+    if (items is! List) continue;
+    for (final item in items) {
+      if (item is! Map) continue;
+      final direct = (item['category'] ?? '').toString().trim();
+      final productId = (item['productId'] ?? '').toString();
+      final cat = direct.isNotEmpty
+          ? direct
+          : (productCategoryById[productId] ?? 'Others');
+      final qty = (item['qty'] as num?)?.toDouble() ?? 0;
+      salesCategoryUnits[cat] = (salesCategoryUnits[cat] ?? 0) + qty;
+    }
+  }
+  final salesCatTotal = salesCategoryUnits.values.fold<double>(0, (s, v) => s + v);
+  final salesCatNames = salesCategoryUnits.keys.toList()
+    ..sort((a, b) => (salesCategoryUnits[b] ?? 0).compareTo(salesCategoryUnits[a] ?? 0));
+  final salesCategories = <CategoryShare>[
+    for (var i = 0; i < salesCatNames.length; i++)
+      CategoryShare(
+        label: salesCatNames[i].isEmpty ? 'Others' : salesCatNames[i],
+        percent: salesCatTotal <= 0 ? 0 : ((salesCategoryUnits[salesCatNames[i]] ?? 0) / salesCatTotal * 100).round(),
         color: palette[i % palette.length],
       ),
   ];
@@ -417,6 +502,7 @@ AppSnapshot buildSnapshot({
 
   for (final raw in products) {
     if (raw is! Map) continue;
+    if (countedUnits(raw) >= 0) continue;
     addStockMap(raw['stockByBranch']);
     addStockMap(raw['wholesaleStockByBranch']);
     addStockMap(raw['warehouseStockByBranch']);
@@ -430,6 +516,19 @@ AppSnapshot buildSnapshot({
         }
       }
     }
+  }
+  final serializedIds = <String>{
+    for (final raw in products)
+      if (raw is Map && (raw['trackType'] ?? '').toString() == 'serialized')
+        (raw['id'] ?? raw['_id'] ?? '').toString(),
+  }..remove('');
+  for (final raw in unitCounts) {
+    if (raw is! Map) continue;
+    if (!serializedIds.contains((raw['productId'] ?? '').toString())) continue;
+    final id = (raw['branchId'] ?? '').toString();
+    if (id.isEmpty) continue;
+    if (selectedId != null && id != selectedId) continue;
+    stockByBranchId[id] = (stockByBranchId[id] ?? 0) + ((raw['count'] as num?)?.toDouble() ?? 0);
   }
   final maxStock = stockByBranchId.values.fold<double>(0, (s, v) => v > s ? v : s);
   final stockOrdered = stockByBranchId.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
@@ -476,6 +575,7 @@ AppSnapshot buildSnapshot({
     topProducts: topProducts,
     lowStock: lowItems,
     categories: categories,
+    salesCategories: salesCategories,
     branchPerf: branchPerf,
     branchStock: branchStock,
     branchNames: names,

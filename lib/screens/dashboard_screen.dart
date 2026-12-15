@@ -284,8 +284,8 @@ class DashboardScreen extends StatelessWidget {
                     children: [
                       const SoftIcon(
                         icon: Icons.warning_rounded,
-                        color: AppColors.red,
-                        background: AppColors.redSoft,
+                        color: Color(0xFFA16207),
+                        background: AppColors.goldSoft,
                       ),
                       const SizedBox(width: 10),
                       Expanded(
@@ -294,7 +294,7 @@ class DashboardScreen extends StatelessWidget {
                           children: [
                             Row(
                               children: [
-                                Text(snap.lowStockCount, style: const TextStyle(color: AppColors.red, fontWeight: FontWeight.w800, fontSize: 20)),
+                                Text(snap.lowStockCount, style: const TextStyle(color: Color(0xFFA16207), fontWeight: FontWeight.w800, fontSize: 20)),
                                 const SizedBox(width: 6),
                                 const Icon(Icons.chevron_right_rounded, color: AppColors.muted, size: 18),
                               ],

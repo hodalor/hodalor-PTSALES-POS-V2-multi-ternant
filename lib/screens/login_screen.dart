@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import '../api/api_client.dart';
 import '../state/app_session.dart';
 import '../theme/app_colors.dart';
-import '../widgets/brand_logo.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.session, required this.onLoggedIn});
@@ -103,20 +102,10 @@ class _LoginScreenState extends State<LoginScreen> {
               padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
               child: Column(
                 children: [
-                  const BrandLogo(size: 56, radius: 16),
-                  const SizedBox(height: 10),
-                  const Text(
-                    'ptSales',
-                    style: TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: AppColors.text),
-                  ),
-                  const Text(
-                    'POS SYSTEM',
-                    style: TextStyle(
-                      fontSize: 11,
-                      letterSpacing: 1.4,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.muted,
-                    ),
+                  Image.asset(
+                    'assets/splash_logo.png',
+                    height: 64,
+                    fit: BoxFit.contain,
                   ),
                   const SizedBox(height: 18),
                   Container(

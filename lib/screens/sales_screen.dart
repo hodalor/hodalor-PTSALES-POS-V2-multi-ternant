@@ -175,10 +175,10 @@ class _BreakdownState extends State<_Breakdown> {
 
   Widget _body(AppSnapshot snap) {
     if (_breakdown == 'By Category') {
-      if (snap.categories.isEmpty) return const EmptyHint('No category sales in this period');
+      if (snap.salesCategories.isEmpty) return const EmptyHint('No category sales in this period');
       return Column(
         children: [
-          for (final cat in snap.categories)
+          for (final cat in snap.salesCategories)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Row(

@@ -15,11 +15,21 @@ class PtSalesApp extends StatefulWidget {
 
 class _PtSalesAppState extends State<PtSalesApp> {
   final AppSession _session = AppSession();
+  bool _showSplash = true;
 
   @override
   void initState() {
     super.initState();
-    _session.restore();
+    _open();
+  }
+
+  Future<void> _open() async {
+    await Future.wait<void>([
+      _session.restore(),
+      Future<void>.delayed(const Duration(milliseconds: 1400)),
+    ]);
+    if (!mounted) return;
+    setState(() => _showSplash = false);
   }
 
   @override
@@ -51,7 +61,9 @@ class _PtSalesAppState extends State<PtSalesApp> {
               ),
             );
           },
-          home: _session.isLoggedIn
+          home: _showSplash
+              ? const _ByznovaSplash()
+              : _session.isLoggedIn
               ? MainShell(
                   session: _session,
                   onLogout: () async {
@@ -65,6 +77,26 @@ class _PtSalesAppState extends State<PtSalesApp> {
         ),
         );
       },
+    );
+  }
+}
+
+class _ByznovaSplash extends StatelessWidget {
+  const _ByznovaSplash();
+
+  @override
+  Widget build(BuildContext context) {
+    return const ColoredBox(
+      color: Color(0xFFFFFFFF),
+      child: Center(
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: 36),
+          child: Image(
+            image: AssetImage('assets/splash_logo.png'),
+            fit: BoxFit.contain,
+          ),
+        ),
+      ),
     );
   }
 }

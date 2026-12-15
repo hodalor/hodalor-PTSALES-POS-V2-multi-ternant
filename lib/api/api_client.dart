@@ -20,7 +20,7 @@ class ApiClient {
   static const _baseKey = 'apiBaseUrl';
   static const _tokenKey = 'ptSales:authToken';
   static const _tenantKey = 'ptSales:tenantId';
-  static const hostedBaseUrl = 'https://posv2-backen-134682118245.europe-west9.run.app';
+  static const hostedBaseUrl = 'https://hodalor-ptsales-pos-v2-multi-ternant-134682118245.europe-west1.run.app';
 
   String baseUrl = hostedBaseUrl;
   String? token;
@@ -58,6 +58,7 @@ class ApiClient {
     String method = 'GET',
     Map<String, dynamic>? body,
     Map<String, String>? query,
+    bool skipAuth = false,
   }) async {
     var url = '$baseUrl${path.startsWith('/') ? path : '/$path'}';
     if (method == 'GET') {
@@ -72,9 +73,9 @@ class ApiClient {
       'Cache-Control': 'no-cache',
     };
     if (tenantId != null && tenantId!.isNotEmpty) headers['X-Tenant-Id'] = tenantId!;
-    if (role != null && role!.isNotEmpty) headers['X-Role'] = role!;
-    if (username != null && username!.isNotEmpty) headers['X-User'] = username!;
-    if (token != null && token!.isNotEmpty) headers['Authorization'] = 'Bearer $token';
+    if (!skipAuth && role != null && role!.isNotEmpty) headers['X-Role'] = role!;
+    if (!skipAuth && username != null && username!.isNotEmpty) headers['X-User'] = username!;
+    if (!skipAuth && token != null && token!.isNotEmpty) headers['Authorization'] = 'Bearer $token';
 
     http.Response res;
     try {
@@ -117,11 +118,14 @@ class ApiClient {
     required String user,
     required String pin,
   }) async {
-    tenantId = tenant;
-    final data = await request('/api/auth/login', method: 'POST', body: {
-      'tenantId': tenant,
-      'username': user,
-      'pin': pin,
+    token = null;
+    role = null;
+    username = null;
+    tenantId = tenant.trim();
+    final data = await request('/api/auth/login', method: 'POST', skipAuth: true, body: {
+      'tenantId': tenantId,
+      'username': user.trim(),
+      'pin': pin.trim(),
     });
     final map = Map<String, dynamic>.from(data as Map);
     token = map['token']?.toString();
