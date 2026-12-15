@@ -9,7 +9,7 @@ function ProtectedRoute({ roles, grant, feature, children }) {
   const settings = useSelector(state => state.settings);
   const { t } = useAppLanguage();
   const location = useLocation();
-  const brandedName = settings?.clientAppName || settings?.receiptBrandName || settings?.appName || 'ptSales POS';
+  const brandedName = settings?.clientAppName || settings?.receiptBrandName || settings?.appName || 'BYZNOVA POS';
   const brandedLogo = settings?.clientLogoUrl || '/clientlogo512.png';
   const loadingLabel = !auth.initialized ? t('Preparing secure sign-in...') : t('Loading tenant access...');
   if (!auth.initialized) {

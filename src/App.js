@@ -183,7 +183,7 @@ function App() {
       });
     }
     async function regen() {
-      const branded = clientAppName || appName || 'ptSales POS';
+      const branded = clientAppName || appName || 'BYZNOVA POS';
       const shortName = branded.length > 12 ? branded.slice(0, 12) : branded;
       let icon192 = 'logo192.png';
       let icon512 = 'logo512.png';

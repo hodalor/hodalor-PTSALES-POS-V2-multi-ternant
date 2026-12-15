@@ -672,7 +672,7 @@ function CustomersPage() {
     } else {
       exportTablePdf('Customers Export', headers, sourceRows, {
         letterhead: {
-          companyName: settings.clientAppName || settings.receiptBrandName || settings.appName || 'ptSales POS',
+          companyName: settings.clientAppName || settings.receiptBrandName || settings.appName || 'BYZNOVA POS',
           branch: currentBranchName || 'All Branches',
           phone: settings.phone || '',
           address: settings.address || ''

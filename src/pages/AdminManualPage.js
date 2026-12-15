@@ -41,7 +41,7 @@ function AdminManualPage() {
       content: html,
       language,
       format: 'html',
-      context: 'ptSales system manual'
+      context: 'BYZNOVA system manual'
     })
       .then((result) => {
         if (!active) return;
@@ -62,7 +62,7 @@ function AdminManualPage() {
 
   function downloadManual() {
     downloadHtmlDocument(
-      'ptsales-system-manual.html',
+      'byznova-system-manual.html',
       t('ptSales System Manual'),
       `
         <div class="doc-header">

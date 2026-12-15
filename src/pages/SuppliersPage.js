@@ -205,7 +205,7 @@ function SuppliersPage() {
     } else {
       exportTablePdf('Suppliers Export', headers, sourceRows, {
         letterhead: {
-          companyName: settings.clientAppName || settings.receiptBrandName || settings.appName || 'ptSales POS',
+          companyName: settings.clientAppName || settings.receiptBrandName || settings.appName || 'BYZNOVA POS',
           branch: 'All Suppliers',
           phone: settings.phone || '',
           address: settings.address || ''

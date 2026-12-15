@@ -127,7 +127,7 @@ function Layout({ bootstrapLoading = false }) {
       });
     }
   }
-  const brandedName = settings?.clientAppName || settings?.receiptBrandName || settings?.appName || 'ptSales POS';
+  const brandedName = settings?.clientAppName || settings?.receiptBrandName || settings?.appName || 'BYZNOVA POS';
   const brandedLogo = settings?.clientLogoUrl || '/clientlogo512.png';
   const tenantId = String(auth?.user?.tenantId || '').trim().toLowerCase();
   const showSystemUpgradeNotice = !!settings?.systemUpgradeNoticeEnabled && tenantId && tenantId !== 'master';

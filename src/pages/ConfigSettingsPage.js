@@ -1238,7 +1238,7 @@ function ConfigSettingsPage() {
             </label>
             <label style={{ display: 'block', marginTop: 8 }}>
               Invoice Footer
-              <input className="input" placeholder="© ptSales" value={settings.invoiceFooter || ''} onChange={e => dispatch(setInvoiceFooter(e.target.value))} style={{ display: 'block', width: '100%', marginTop: 6 }} />
+              <input className="input" placeholder="© BYZNOVA" value={settings.invoiceFooter || ''} onChange={e => dispatch(setInvoiceFooter(e.target.value))} style={{ display: 'block', width: '100%', marginTop: 6 }} />
             </label>
             <label style={{ display: 'block', marginTop: 8 }}>
               Declaration Text

@@ -1,8 +1,8 @@
 import { createSlice } from '@reduxjs/toolkit';
 
 const initialState = {
-  appName: 'ptSales POS',
-  footerText: '© ptSales',
+  appName: 'BYZNOVA POS',
+  footerText: '© BYZNOVA',
   currentBranchId: '',
   receiptLogoUrl: '',
   receiptHeader: 'Thank you for shopping with us!',
@@ -43,7 +43,7 @@ const initialState = {
   invoiceWordsLabel: 'Amount Chargeable (in words)',
   invoiceGeneratedNote: 'This is a Computer Generated Invoice',
   invoiceCompanyAddress: '',
-  invoiceFooter: '© ptSales',
+  invoiceFooter: '© BYZNOVA',
   invoiceDeclaration: 'We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.',
   invoiceSignatoryLabel: 'Authorised Signatory',
   invoicePaidStampEnabled: true,

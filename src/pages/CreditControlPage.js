@@ -638,7 +638,7 @@ function CreditControlPage({ initialSection = 'clients', clientFilter = 'all', t
     ], pdfRows, {
       letterhead: {
         logoUrl: settings?.clientLogoUrl || '/clientlogo512.png',
-        companyName: settings?.receiptBrandName || settings?.clientAppName || settings?.appName || 'ptSales POS',
+        companyName: settings?.receiptBrandName || settings?.clientAppName || settings?.appName || 'BYZNOVA POS',
         branch: exportBranchName,
         phone: settings?.businessPhone || '',
         address: settings?.invoiceCompanyAddress || ''

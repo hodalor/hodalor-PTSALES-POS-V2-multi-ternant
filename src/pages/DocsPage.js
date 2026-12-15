@@ -50,7 +50,7 @@ function DocsPage() {
       content: html,
       language,
       format: 'html',
-      context: 'ptSales technical documentation'
+      context: 'BYZNOVA technical documentation'
     })
       .then((result) => {
         if (!active) return;
@@ -71,7 +71,7 @@ function DocsPage() {
 
   function downloadDocs() {
     downloadHtmlDocument(
-      'ptsales-technical-docs.html',
+      'byznova-technical-docs.html',
       t('ptSales Technical Documentation'),
       `
         <div class="doc-header">

@@ -406,7 +406,7 @@ function InventoryPage() {
     exportTablePdf(`${t('Inventory')} - ${inventoryTypeLabel} - ${scope} - ${category}`, selectedExportHeaders, exportRows, {
       letterhead: {
         logoUrl: settings?.clientLogoUrl || '/clientlogo512.png',
-        companyName: settings?.receiptBrandName || settings?.clientAppName || settings?.appName || 'ptSales POS',
+        companyName: settings?.receiptBrandName || settings?.clientAppName || settings?.appName || 'BYZNOVA POS',
         branch: scope,
         phone: settings?.businessPhone || '',
         address: settings?.invoiceCompanyAddress || ''

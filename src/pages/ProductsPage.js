@@ -856,7 +856,7 @@ function ProductsPage() {
     }
     exportTablePdf('Products Export', selectedProductExportHeaders, productExportRows, {
       letterhead: {
-        companyName: settings.clientAppName || settings.receiptBrandName || settings.appName || 'ptSales POS',
+        companyName: settings.clientAppName || settings.receiptBrandName || settings.appName || 'BYZNOVA POS',
         branch: currentBranchLabel || 'Current Branch',
         phone: settings.phone || '',
         address: settings.address || ''
