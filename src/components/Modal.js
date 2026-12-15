@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { useAppLanguage } from '../utils/localization';
 
 export default function Modal({
@@ -17,17 +18,26 @@ export default function Modal({
     const handleEsc = (e) => {
       if (e.key === 'Escape') onClose();
     };
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     document.addEventListener('keydown', handleEsc);
-    return () => document.removeEventListener('keydown', handleEsc);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', handleEsc);
+    };
   }, [onClose]);
 
   const isLight = variant === 'light';
-  return (
+  if (typeof document === 'undefined') return null;
+  return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className={`modal-panel ${isLight ? 'modal-panel-light' : 'modal-panel-dark'} ${panelClassName}`.trim()}
         style={panelStyle}
         onClick={e => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={typeof title === 'string' ? title : undefined}
       >
         <div className="modal-header">
           <h3 className="modal-title">{title}</h3>
@@ -47,6 +57,7 @@ export default function Modal({
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

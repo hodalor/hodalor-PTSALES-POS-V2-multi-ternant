@@ -572,15 +572,15 @@ function Header({ onToggleSidebar, sidebarCollapsed = false }) {
           <div style={{ display: 'grid', gap: 12 }}>
             <label>
               <div style={{ marginBottom: 6, color: '#64748b' }}>{t('Current Password')}</div>
-              <input className="input" type="password" inputMode="numeric" value={currentPin} onChange={(e) => setCurrentPin(e.target.value)} />
+              <input className="input" type="password" inputMode="numeric" autoComplete="current-password" value={currentPin} onChange={(e) => setCurrentPin(e.target.value)} />
             </label>
             <label>
               <div style={{ marginBottom: 6, color: '#64748b' }}>{t('New Password')}</div>
-              <input className="input" type="password" inputMode="numeric" value={newPin} onChange={(e) => setNewPin(e.target.value)} />
+              <input className="input" type="password" inputMode="numeric" autoComplete="new-password" value={newPin} onChange={(e) => setNewPin(e.target.value)} />
             </label>
             <label>
               <div style={{ marginBottom: 6, color: '#64748b' }}>{t('Confirm New Password')}</div>
-              <input className="input" type="password" inputMode="numeric" value={confirmPin} onChange={(e) => setConfirmPin(e.target.value)} />
+              <input className="input" type="password" inputMode="numeric" autoComplete="new-password" value={confirmPin} onChange={(e) => setConfirmPin(e.target.value)} />
             </label>
           </div>
         </Modal>
@@ -607,7 +607,7 @@ function Header({ onToggleSidebar, sidebarCollapsed = false }) {
             </div>
             {paymentInfo ? (
               <>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 12 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12 }}>
                   <div style={{ padding: 12, border: '1px solid #e2e8f0', borderRadius: 12 }}>
                     <div style={{ fontSize: 12, color: '#64748b' }}>{t('Tenant')}</div>
                     <div style={{ fontWeight: 800 }}>{paymentInfo.tenantName || paymentInfo.tenantId}</div>
