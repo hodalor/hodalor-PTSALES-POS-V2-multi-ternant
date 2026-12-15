@@ -17,6 +17,9 @@ class AppSession extends ChangeNotifier {
   String username = '';
   String role = 'Manager';
   String selectedBranch = 'All Branches';
+  String currentBranchId = '';
+  String userBranchId = '';
+  dynamic assignedBranches = 'all';
   PeriodFilter period = PeriodFilter.today();
   List<String> grants = const [];
   int unreadNotifications = 0;
@@ -106,6 +109,10 @@ class AppSession extends ChangeNotifier {
     grants = (resp['grants'] is List)
         ? List<String>.from(resp['grants'] as List)
         : (userMap['grants'] is List ? List<String>.from(userMap['grants'] as List) : const []);
+    userBranchId = (userMap['branchId'] ?? '').toString().trim();
+    assignedBranches = userMap['assignedBranches'] ?? 'all';
+    currentBranchId = userBranchId;
+    selectedBranch = 'All Branches';
     syncError = null;
     snapshot = AppSnapshot.empty(period: period);
     notifyListeners();
@@ -177,6 +184,7 @@ class AppSession extends ChangeNotifier {
       );
       unitCounts = results[16] as List<dynamic>;
       unreadNotifications = pendingApprovals;
+      _ensureBranchSelection();
       _rebuild();
       syncError = failure;
     } catch (e) {
@@ -217,11 +225,15 @@ class AppSession extends ChangeNotifier {
       return '${local.year}-$month-$day';
     }
 
-    return {
+    final query = {
       'from': ymd(start),
       'to': ymd(end),
       'limit': '8000',
     };
+    if (currentBranchId.isNotEmpty && selectedBranch != 'All Branches') {
+      query['branchId'] = currentBranchId;
+    }
+    return query;
   }
 
   void _startPolling() {
@@ -237,6 +249,10 @@ class AppSession extends ChangeNotifier {
     await client.clearSession();
     isLoggedIn = false;
     grants = const [];
+    userBranchId = '';
+    assignedBranches = 'all';
+    currentBranchId = '';
+    selectedBranch = 'All Branches';
     sales = const [];
     products = const [];
     unitCounts = const [];
@@ -256,10 +272,84 @@ class AppSession extends ChangeNotifier {
     notifyListeners();
   }
 
+  List<Map<String, dynamic>> get visibleBranches {
+    final rows = [
+      for (final raw in branches)
+        if (raw is Map) Map<String, dynamic>.from(raw),
+    ];
+    final roleLower = role.toLowerCase();
+    final canChange = ['admin', 'manager', 'branch manager', 'superadmin'].contains(roleLower);
+    if (canChange || assignedBranches == 'all') return rows;
+    final ids = <String>{
+      userBranchId,
+      if (assignedBranches is List) ...assignedBranches.map((item) => item.toString()),
+      if (assignedBranches is String && assignedBranches != 'all') assignedBranches.toString(),
+    }..remove('');
+    return rows.where((branch) => ids.contains((branch['id'] ?? branch['_id'] ?? '').toString())).toList();
+  }
+
+  Map<String, dynamic>? get currentBranch {
+    for (final branch in visibleBranches) {
+      if ((branch['id'] ?? branch['_id'] ?? '').toString() == currentBranchId) return branch;
+    }
+    return visibleBranches.isEmpty ? null : visibleBranches.first;
+  }
+
+  String inventoryTypeFor(Map<String, dynamic>? branch) {
+    final kind = (branch?['branchType'] ?? 'retail').toString().trim().toLowerCase();
+    if (kind == 'warehouse') return 'warehouse';
+    if (kind == 'wholesale' || kind == 'distribution') return 'wholesale';
+    return 'retail';
+  }
+
+  Map<String, dynamic>? branchById(String id) {
+    for (final branch in visibleBranches) {
+      if ((branch['id'] ?? branch['_id'] ?? '').toString() == id) return branch;
+    }
+    return null;
+  }
+
+  void _ensureBranchSelection() {
+    final visible = visibleBranches;
+    if (visible.isEmpty) {
+      currentBranchId = '';
+      selectedBranch = 'All Branches';
+      return;
+    }
+    final cashierLocked = role.toLowerCase() == 'cashier';
+    var match = branchById(currentBranchId) ?? branchById(userBranchId) ?? visible.first;
+    currentBranchId = (match['id'] ?? match['_id'] ?? '').toString();
+    if (cashierLocked || selectedBranch == 'All Branches') {
+      if (cashierLocked) selectedBranch = (match['name'] ?? 'Branch').toString();
+    } else {
+      selectedBranch = (match['name'] ?? selectedBranch).toString();
+    }
+  }
+
   void setBranch(String value) {
     selectedBranch = value;
+    if (value == 'All Branches') {
+      currentBranchId = '';
+    } else {
+      for (final branch in visibleBranches) {
+        if ((branch['name'] ?? '').toString() == value || (branch['id'] ?? branch['_id'] ?? '').toString() == value) {
+          currentBranchId = (branch['id'] ?? branch['_id'] ?? '').toString();
+          selectedBranch = (branch['name'] ?? value).toString();
+          break;
+        }
+      }
+    }
     _rebuild();
     notifyListeners();
+    refresh(silent: true);
+  }
+
+  void setBranchId(String id) {
+    currentBranchId = id;
+    selectedBranch = (branchById(id)?['name'] ?? id).toString();
+    _rebuild();
+    notifyListeners();
+    refresh(silent: true);
   }
 
   Future<void> decideApproval({

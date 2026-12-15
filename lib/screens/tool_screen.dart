@@ -46,7 +46,7 @@ class ToolScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'This workspace matches the ptSales menu and will load live tenant data after login is connected to the API.',
+                  'This workspace matches the BYZNOVA menu and will load live tenant data after login is connected to the API.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: AppColors.muted, height: 1.4),
                 ),

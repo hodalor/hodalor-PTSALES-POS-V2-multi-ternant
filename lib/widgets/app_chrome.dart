@@ -4,6 +4,7 @@ import '../data/models.dart';
 import '../screens/approvals_screen.dart';
 import '../state/app_session.dart';
 import '../theme/app_colors.dart';
+import '../utils/access.dart';
 import 'brand_logo.dart';
 import 'common.dart';
 
@@ -120,7 +121,11 @@ class BranchFilterButton extends StatelessWidget {
       ),
       builder: (context) {
         final maxHeight = MediaQuery.of(context).size.height * 0.7;
-        final names = session.snapshot.branchNames;
+        final access = Access(session);
+        final names = [
+          if (access.allowAllBranchesFilter) 'All Branches',
+          ...session.visibleBranches.map((branch) => (branch['name'] ?? branch['id'] ?? '').toString()),
+        ];
         return SafeArea(
           child: SizedBox(
             height: maxHeight,
@@ -167,25 +172,27 @@ class BranchFilterButton extends StatelessWidget {
   }
 }
 
+class NavSpec {
+  const NavSpec(this.icon, this.label);
+  final IconData icon;
+  final String label;
+}
+
 class PtBottomNav extends StatelessWidget {
   const PtBottomNav({
     super.key,
     required this.index,
     required this.onChanged,
+    this.items = const [
+      NavSpec(Icons.insights_rounded, 'Analysis'),
+      NavSpec(Icons.point_of_sale_rounded, 'POS'),
+      NavSpec(Icons.apps_rounded, 'More'),
+    ],
   });
 
   final int index;
   final ValueChanged<int> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    const items = [
-      _NavSpec(Icons.home_rounded, 'Dashboard'),
-      _NavSpec(Icons.bar_chart_rounded, 'Sales'),
-      _NavSpec(Icons.inventory_2_rounded, 'Inventory'),
-      _NavSpec(Icons.storefront_rounded, 'Branches'),
-      _NavSpec(Icons.apps_rounded, 'More'),
-    ];
+  final List<NavSpec> items;
     return Container(
       decoration: const BoxDecoration(
         color: Colors.white,
@@ -241,17 +248,17 @@ class PtBottomNav extends StatelessWidget {
   }
 }
 
-class _NavSpec {
-  const _NavSpec(this.icon, this.label);
-  final IconData icon;
-  final String label;
-}
-
 class AppDrawer extends StatelessWidget {
-  const AppDrawer({super.key, required this.session, required this.onLogout});
+  const AppDrawer({
+    super.key,
+    required this.session,
+    required this.onLogout,
+    this.onOpen,
+  });
 
   final AppSession session;
   final VoidCallback onLogout;
+  final ValueChanged<String>? onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -277,6 +284,40 @@ class AppDrawer extends StatelessWidget {
                 'Tenant: ${session.tenantId}',
                 style: const TextStyle(color: AppColors.muted, fontSize: 12),
               ),
+              const SizedBox(height: 18),
+              if (Access(session).canOpenPos)
+                _DrawerLink(
+                  icon: Icons.point_of_sale_rounded,
+                  label: 'POS',
+                  onTap: () {
+                    Navigator.pop(context);
+                    onOpen?.call('POS');
+                  },
+                ),
+              _DrawerLink(
+                icon: Icons.insights_rounded,
+                label: 'Analysis',
+                onTap: () {
+                  Navigator.pop(context);
+                  onOpen?.call('Analysis');
+                },
+              ),
+              _DrawerLink(
+                icon: Icons.inventory_2_rounded,
+                label: 'Inventory',
+                onTap: () {
+                  Navigator.pop(context);
+                  onOpen?.call('Inventory');
+                },
+              ),
+              _DrawerLink(
+                icon: Icons.storefront_rounded,
+                label: 'Branches',
+                onTap: () {
+                  Navigator.pop(context);
+                  onOpen?.call('Branches');
+                },
+              ),
               const Spacer(),
               ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -288,6 +329,23 @@ class AppDrawer extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _DrawerLink extends StatelessWidget {
+  const _DrawerLink({required this.icon, required this.label, required this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(icon, color: AppColors.text),
+      title: Text(label, style: const TextStyle(fontWeight: FontWeight.w700)),
+      onTap: onTap,
     );
   }
 }

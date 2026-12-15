@@ -125,7 +125,7 @@ class BrandLockup extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              appName.isEmpty ? 'ptSales' : appName,
+              appName.isEmpty ? 'BYZNOVA' : appName,
               style: const TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w800,

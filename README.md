@@ -1,6 +1,6 @@
 # ptsales
 
-ptSales POS System mobile app
+BYZNOVA POS mobile app
 
 ## Getting Started
 

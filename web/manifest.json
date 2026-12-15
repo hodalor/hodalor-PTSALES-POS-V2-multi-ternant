@@ -1,11 +1,11 @@
 {
-    "name": "ptsales",
-    "short_name": "ptsales",
+    "name": "BYZNOVA",
+    "short_name": "BYZNOVA",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "ptSales POS System mobile app",
+    "description": "BYZNOVA POS mobile app",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

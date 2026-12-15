@@ -38,29 +38,15 @@ class _PtSalesAppState extends State<PtSalesApp> {
       animation: _session,
       builder: (context, _) {
         final settings = _session.settings ?? const <String, dynamic>{};
-        final appName = (settings['clientAppName'] ?? settings['appName'] ?? 'ptSales').toString().trim();
+        final appName = (settings['clientAppName'] ?? settings['appName'] ?? 'BYZNOVA').toString().trim();
         return AppBranding(
           logoUrl: (settings['clientLogoUrl'] ?? '').toString(),
-          appName: appName.isEmpty ? 'ptSales' : appName,
+          appName: appName.isEmpty ? 'BYZNOVA' : appName,
           apiBase: _session.client.baseUrl,
           child: MaterialApp(
-          title: '${appName.isEmpty ? 'ptSales' : appName} POS SYSTEM',
+          title: '${appName.isEmpty ? 'BYZNOVA' : appName} POS',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light,
-          builder: (context, child) {
-            final width = MediaQuery.sizeOf(context).width;
-            final content = child ?? const SizedBox.shrink();
-            if (width <= 500) return content;
-            return ColoredBox(
-              color: const Color(0xFFE8EEF5),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 430),
-                  child: content,
-                ),
-              ),
-            );
-          },
           home: _showSplash
               ? const _ByznovaSplash()
               : _session.isLoggedIn

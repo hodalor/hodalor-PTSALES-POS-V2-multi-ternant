@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/models.dart';
 import '../state/app_session.dart';
 import '../theme/app_colors.dart';
+import '../utils/access.dart';
 import '../widgets/app_chrome.dart';
 import '../widgets/charts.dart';
 import '../widgets/common.dart';
@@ -30,6 +31,7 @@ class DashboardScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final snap = session.snapshot;
+    final access = Access(session);
     final name = session.username.isNotEmpty
         ? session.username.split(' ').first
         : (session.role.isEmpty ? 'Manager' : session.role[0].toUpperCase() + session.role.substring(1));
@@ -70,7 +72,9 @@ class DashboardScreen extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      "Here's your business overview for ${snap.periodLabel.toLowerCase()}",
+                      access.analysisShowsOwnSalesOnly
+                          ? "Your sales for ${snap.periodLabel.toLowerCase()}"
+                          : "Here's your business overview for ${snap.periodLabel.toLowerCase()}",
                       style: const TextStyle(color: AppColors.muted, fontWeight: FontWeight.w500),
                     ),
                   ],
@@ -158,14 +162,15 @@ class DashboardScreen extends StatelessWidget {
           child: KpiPairColumn(
             children: [
               for (final kpi in [
-                KpiItem(
-                  label: 'Profit',
-                  value: snap.profit,
-                  delta: snap.profitDelta,
-                  icon: Icons.monetization_on_rounded,
-                  iconColor: AppColors.greenStrong,
-                  iconBg: AppColors.greenSoft,
-                ),
+                if (access.canSeeProfit)
+                  KpiItem(
+                    label: 'Profit',
+                    value: snap.profit,
+                    delta: snap.profitDelta,
+                    icon: Icons.monetization_on_rounded,
+                    iconColor: AppColors.greenStrong,
+                    iconBg: AppColors.greenSoft,
+                  ),
                 KpiItem(
                   label: 'Transactions',
                   value: snap.transactions,
@@ -180,13 +185,14 @@ class DashboardScreen extends StatelessWidget {
                   iconColor: AppColors.primary,
                   iconBg: AppColors.primarySoft,
                 ),
-                KpiItem(
-                  label: 'Active Branches',
-                  value: snap.activeBranches,
-                  icon: Icons.storefront_rounded,
-                  iconColor: AppColors.orange,
-                  iconBg: AppColors.orangeSoft,
-                ),
+                if (access.canCompareBranches)
+                  KpiItem(
+                    label: 'Active Branches',
+                    value: snap.activeBranches,
+                    icon: Icons.storefront_rounded,
+                    iconColor: AppColors.orange,
+                    iconBg: AppColors.orangeSoft,
+                  ),
               ])
                 PtCard(
                   padding: const EdgeInsets.all(12),
