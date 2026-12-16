@@ -203,6 +203,14 @@ function cartLineSerialParts(item) {
   return { imei, serial };
 }
 
+function cartItemHasReservedUnit(item) {
+  return Boolean(
+    item?.unitId
+    || String(item?.imei || '').trim()
+    || String(item?.serialNumber || '').trim()
+  );
+}
+
 function cartItemGroupKey(item) {
   if (!item?.unitId) return `line:${item?.id || ''}`;
   const productId = String(item?.productId || '');
@@ -1744,6 +1752,9 @@ function PosPage({ mode = 'retail' }) {
       const stockNeed = new Map();
       cart.items.forEach((item) => {
         if (isComboLine(item)) return;
+        // A reserved IMEI in the cart is the stock. After transfer, branch qty maps and
+        // in_stock unit counts can still be 0 even though this unit is reserved and sellable.
+        if (cartItemHasReservedUnit(item)) return;
         const key = `${item.productId || ''}|${item.variantId || ''}`;
         const prev = stockNeed.get(key) || { name: item.name || 'Item', pieces: 0, productId: item.productId, variantId: item.variantId || '' };
         prev.pieces += cartPieceQty(item);
