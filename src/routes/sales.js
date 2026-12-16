@@ -690,6 +690,11 @@ r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], POS_SELL_GRANTS), a
         });
         if (unitCount >= it.qty) availableQty = unitCount;
       }
+      if (normalizeTrackType(p.trackType) === 'serialized' && availableQty < it.qty && it.soldUnitIds.length === it.qty) {
+        // Transfer can move IMEIs to VAN without bumping stockByBranch. Units already passed
+        // reservation checks above, so do not block the sale on a stale quantity map.
+        availableQty = it.qty;
+      }
       if (normalizeTrackType(p.trackType) === 'serialized' && availableQty < it.qty) {
         const label = variant?.label ? `${p.name} (${variant.label})` : p.name;
         const err = new Error(`Insufficient ${inventoryType} stock for ${label} at ${branchCode}`);
