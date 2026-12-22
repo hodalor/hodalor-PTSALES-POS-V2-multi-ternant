@@ -67,7 +67,7 @@ export function buildInvoiceA4Html({ settings, invoice, products = [] }) {
   const rows = items.map((it, idx) => `
     <tr>
       <td>${idx + 1}</td>
-      <td>${itemNameWithBrand(it, products)}${it.spec ? ` (${it.spec})` : ''}${Array.isArray(it.serials) && it.serials.length > 0 ? it.serials.map((serial) => `<div style="font-size:11px;color:#555;margin-top:4px">${serial}</div>`).join('') : ''}</td>
+      <td>${itemNameWithBrand(it, products)}${it.spec ? ` (${it.spec})` : ''}${Array.isArray(it.serials) && it.serials.length > 0 ? it.serials.map((serial) => `<div style="font-size:13px;font-weight:700;color:#111;margin-top:4px">${serial}</div>`).join('') : ''}</td>
       <td class="right">${Number(it.qty || 0)}</td>
       <td class="right">${formatCurrency(it.rate || 0, settings)}</td>
       <td>${it.per || 'pcs'}</td>
@@ -236,8 +236,8 @@ export function printInvoiceA4(html, targetWindow = null) {
   <head>
     <title>${t('Invoice')}</title>
     <style>
-      @page { size: A4; margin: 18mm; }
-      body { font-family: Arial, sans-serif; color:#000; }
+      @page { size: A4; margin: 14mm; }
+      body { font-family: Arial, sans-serif; color:#000; font-size: 15px; font-weight: 700; }
       .sheet { width: 100%; position: relative; }
       .paid-stamp { position: absolute; top: 8px; right: 8px; pointer-events: none; }
       .paid-stamp .circle {
@@ -245,37 +245,38 @@ export function printInvoiceA4(html, targetWindow = null) {
         border-radius: 50%; display:flex; flex-direction:column; align-items:center; justify-content:center;
         color: currentColor; opacity: 0.18; text-align:center; line-height:1.05;
       }
-      .paid-stamp .top { font-size: 12px; font-weight: 700; text-transform: uppercase; }
+      .paid-stamp .top { font-size: 13px; font-weight: 800; text-transform: uppercase; }
       .paid-stamp .middle { font-size: 40px; font-weight: 900; letter-spacing: 2px; margin: 4px 0; }
-      .paid-stamp .bottom { font-size: 12px; font-weight: 700; text-transform: uppercase; }
-      .paid-stamp .date { font-size: 10px; margin-top: 6px; }
-      .doc-title { text-align:center; font-weight:700; margin: 4px 0 8px; }
-      .head { display:flex; justify-content:space-between; align-items:flex-start; gap:20px; padding-bottom:8px; border-bottom:1px solid #000; }
+      .paid-stamp .bottom { font-size: 13px; font-weight: 800; text-transform: uppercase; }
+      .paid-stamp .date { font-size: 12px; font-weight: 700; margin-top: 6px; }
+      .doc-title { text-align:center; font-size: 22px; font-weight:800; margin: 4px 0 8px; }
+      .head { display:flex; justify-content:space-between; align-items:flex-start; gap:16px; padding-bottom:8px; border-bottom:1px solid #000; }
       .brand { display:flex; gap:12px; align-items:center; }
-      .brand img { width:64px; height:64px; object-fit:contain; }
-      .brand .title { font-size:18px; font-weight:700; }
-      .brand .addr { font-size:12px; color:#111; }
-      .brand .extra { font-size:11px; color:#222; margin-top:2px; }
-      table.kv { width:100%; border-collapse: collapse; font-size:12px; }
-      table.kv td { border:1px solid #000; padding:6px; vertical-align:top; }
-      table.kv td.label { width:22%; color:#444; }
-      table.kv td.value { width:28%; font-weight:700; }
+      .brand img { width:72px; height:72px; object-fit:contain; }
+      .brand .title { font-size:20px; font-weight:800; }
+      .brand .addr { font-size:14px; font-weight:700; color:#000; }
+      .brand .extra { font-size:13px; font-weight:700; color:#111; margin-top:2px; }
+      table.kv { width:100%; border-collapse: collapse; font-size:14px; font-weight:700; }
+      table.kv td { border:1px solid #000; padding:7px; vertical-align:top; }
+      table.kv td.label { width:22%; color:#000; font-weight:700; }
+      table.kv td.value { width:28%; font-weight:800; }
       .meta-table { margin-left:auto; min-width:420px; }
       .buyer-table { width:100%; margin:8px 0; }
-      table.items { width:100%; border-collapse: collapse; margin-top:8px; font-size:12px; }
-      table.items th, table.items td { border:1px solid #000; padding:6px; }
+      table.items { width:100%; border-collapse: collapse; margin-top:8px; font-size:14.5px; font-weight:700; }
+      table.items th, table.items td { border:1px solid #000; padding:7px; }
+      table.items th { font-weight: 800; }
       .right { text-align:right; }
-      .strong { font-weight:700; }
-      .words { padding:8px 0; font-size:12px; }
-      .declaration { border-top:1px solid #000; padding-top:8px; font-size:12px; min-height:80px; }
-      .signatures { width:100%; margin-top:8px; }
+      .strong { font-weight:800; }
+      .words { padding:8px 0; font-size:14.5px; font-weight:700; }
+      .declaration { border-top:1px solid #000; padding-top:8px; font-size:14px; font-weight:700; min-height:80px; }
+      .signatures { width:100%; margin-top:8px; font-weight:700; }
       .signatures td { vertical-align:bottom; }
       .sign-line { margin:24px 0 6px; border-top:1px solid #000; width:220px; }
-      .brand-sig { font-weight:700; margin-top:2px; }
-      .sig-space { height: 25mm; }
-      .sig-label { }
-      .footer { text-align:right; font-size:12px; margin-top:6px; color:#333; }
-      .generated { text-align:center; font-size:11px; margin-top:10px; color:#555; }
+      .brand-sig { font-weight:800; margin-top:2px; }
+      .sig-space { height: 22mm; }
+      .sig-label { font-weight: 700; }
+      .footer { text-align:right; font-size:14px; font-weight:800; margin-top:6px; color:#000; }
+      .generated { text-align:center; font-size:13px; font-weight:700; margin-top:10px; color:#111; }
       @media print { img { max-width:none } }
     </style>
   </head>
