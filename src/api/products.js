@@ -19,3 +19,6 @@ export function update(id, payload) {
 export function remove(id, payload = {}) {
   return fetchJson(`/api/products/${id}`, { method: 'DELETE', body: JSON.stringify(payload || {}) });
 }
+export function assignShelves(payload) {
+  return fetchJson('/api/products/bulk-shelves', { method: 'POST', body: JSON.stringify(payload || {}) });
+}

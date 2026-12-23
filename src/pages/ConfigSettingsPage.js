@@ -2,6 +2,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import { setAppName, setFooterText, setCurrentBranch, setReceiptHeader, setReceiptFooter, setReceiptShowBranchName, setReceiptShowPaymentInfo, setReceiptShowTaxInfo, setReceiptShowQrSection, setDistributionPosDefaultPrintMode, setWarehousePosDefaultPrintMode, setBusinessPhone, setBusinessWebsite, setBusinessTpin, setReceiptQrBaseUrl, setInvoicePrefix, setNextInvoiceNumber, setWholesaleInvoicePrefix, setNextWholesaleInvoiceNumber, setWarehouseInvoicePrefix, setNextWarehouseInvoiceNumber, setReceiptPrefix, setNextReceiptNumber, setDrawerOpenOnCash, setTaxRate, setCurrencyCode, setCurrencySymbol, setCurrencyPosition, setRefreshIntervalSec, addCurrency, removeCurrency, setActiveCurrency, setLoyaltyEnabled, setLoyaltyEarnAmount, setLoyaltyEarnPoints, setLoyaltyRedeemValue, setLoyaltyMinRedeemPoints, setLoyaltyMaxRedeemPercent, setClientAppName, setClientLogoUrl, setPreferredLanguage, setInvoiceCompanyAddress, setInvoiceFooter, setInvoiceDeclaration, setInvoiceSignatoryLabel, setInvoiceTitle, setInvoiceWordsLabel, setInvoiceGeneratedNote, setInvoiceNumberDigits, setInvoicePaidStampEnabled, setInvoicePaidStampLabel, setInvoicePaidStampThankYou, setInvoicePaidStampShowDate, setInvoicePaidStampColor, setReceiptBrandName, setAllSettings, addSettingsCategory, removeSettingsCategory } from '../store/settingsSlice';
 import { addBranch, removeBranch, setBranches, updateBranch } from '../store/branchesSlice';
 import * as branchesApi from '../api/branches';
+import * as storageLocationsApi from '../api/storageLocations';
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useToast } from '../components/ToastProvider';
 import { addAudit } from '../store/auditSlice';
@@ -72,6 +73,10 @@ function ConfigSettingsPage() {
   const canEditTax = ['admin', 'manager'].includes(resolvedRole) || resolvedRole === 'superadmin';
   const roleLower = resolvedRole;
   const canManageBranches = roleLower === 'admin' || roleLower === 'superadmin';
+  const canManageShelves = canManageBranches || roleLower === 'manager';
+  const [shelves, setShelves] = useState([]);
+  const [shelfName, setShelfName] = useState('');
+  const [shelfBusy, setShelfBusy] = useState('');
   const isSuperAdmin = roleLower === 'superadmin';
   const isMasterSuperAdmin = isSuperAdmin && String(auth.user?.tenantId || '').toLowerCase() === 'master';
   const canManageFinanceAccounts = isSuperAdmin || roleLower === 'admin' || (Array.isArray(auth.grants) && auth.grants.includes('manage_finance_accounts'));
@@ -195,6 +200,64 @@ function ConfigSettingsPage() {
     })();
     return () => { ignore = true; };
   }, [auth.isAuthenticated, loadTenantQuota, toast]);
+
+  useEffect(() => {
+    if (settingsTab !== 'locations') return undefined;
+    let ignore = false;
+    storageLocationsApi.listStorageLocations({ includeInactive: true })
+      .then((rows) => { if (!ignore) setShelves(Array.isArray(rows) ? rows : []); })
+      .catch(() => { if (!ignore) setShelves([]); });
+    return () => { ignore = true; };
+  }, [settingsTab]);
+
+  async function addShelf() {
+    const name = shelfName.trim();
+    if (!name || !canManageShelves) return;
+    setShelfBusy('add');
+    try {
+      const created = await storageLocationsApi.createStorageLocation(name);
+      setShelves((prev) => {
+        const next = prev.filter((row) => String(row.id) !== String(created.id));
+        return [...next, created].sort((a, b) => String(a.name).localeCompare(String(b.name)));
+      });
+      setShelfName('');
+      toast.show('Shelf saved', { type: 'success' });
+    } catch (e) {
+      toast.show(String(e?.message || 'Could not create shelf'), { type: 'error' });
+    } finally {
+      setShelfBusy('');
+    }
+  }
+
+  async function renameShelf(shelf) {
+    if (!canManageShelves) return;
+    const name = window.prompt('Rename shelf', shelf.name);
+    if (name == null) return;
+    const trimmed = String(name).trim();
+    if (!trimmed || trimmed === shelf.name) return;
+    setShelfBusy(shelf.id);
+    try {
+      const updated = await storageLocationsApi.updateStorageLocation(shelf.id, { name: trimmed });
+      setShelves((prev) => prev.map((row) => (String(row.id) === String(updated.id) ? updated : row)));
+    } catch (e) {
+      toast.show(String(e?.message || 'Could not rename shelf'), { type: 'error' });
+    } finally {
+      setShelfBusy('');
+    }
+  }
+
+  async function toggleShelf(shelf) {
+    if (!canManageShelves) return;
+    setShelfBusy(shelf.id);
+    try {
+      const updated = await storageLocationsApi.updateStorageLocation(shelf.id, { active: shelf.active === false });
+      setShelves((prev) => prev.map((row) => (String(row.id) === String(updated.id) ? updated : row)));
+    } catch (e) {
+      toast.show(String(e?.message || 'Could not update shelf'), { type: 'error' });
+    } finally {
+      setShelfBusy('');
+    }
+  }
 
   const branchQuotaCards = useMemo(() => {
     const limits = tenantQuota?.limits || {};
@@ -1670,6 +1733,35 @@ function ConfigSettingsPage() {
           {settingsTab === 'locations' && (
           <>
           {renderFinanceAccountsCard()}
+          <div className="card config-panel" style={{ alignSelf: 'start', width: '100%' }}>
+            <h2 className="section-title" style={{ marginBottom: 6, fontSize: 24, fontWeight: 800 }}>Storage Locations / Shelves</h2>
+            <div className="page-subtitle-compact" style={{ marginBottom: 16 }}>
+              Optional shelf names for pharmacies, supermarkets, and other shelf-counted businesses. Creating a shelf does not change stock quantities.
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, marginBottom: 12 }}>
+              <input className="input" placeholder="Shelf A, Front Counter, Store Room" value={shelfName} onChange={(e) => setShelfName(e.target.value)} disabled={!canManageShelves} />
+              <button className="btn btn-primary" type="button" onClick={addShelf} disabled={!canManageShelves || shelfBusy === 'add' || !shelfName.trim()}>
+                {shelfBusy === 'add' ? 'Adding…' : 'Add Shelf'}
+              </button>
+            </div>
+            <div style={{ display: 'grid', gap: 8 }}>
+              {shelves.length === 0 && <div className="section-note">No shelves yet. Shelf assignment stays optional.</div>}
+              {shelves.map((shelf) => (
+                <div key={shelf.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center', border: '1px solid #e2e8f0', borderRadius: 12, padding: '10px 12px' }}>
+                  <div>
+                    <strong>{shelf.name}</strong>
+                    <div className="section-note">{shelf.active === false ? 'Inactive' : 'Active'}</div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button className="btn" type="button" disabled={!canManageShelves || shelfBusy === shelf.id} onClick={() => renameShelf(shelf)}>Rename</button>
+                    <button className="btn" type="button" disabled={!canManageShelves || shelfBusy === shelf.id} onClick={() => toggleShelf(shelf)}>
+                      {shelf.active === false ? 'Activate' : 'Deactivate'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
           <div className="card config-panel" style={{ alignSelf: 'start', width: '100%' }}>
             <h2 className="section-title" style={{ marginBottom: 6, fontSize: 24, fontWeight: 800 }}>Branches</h2>
             <div className="page-subtitle-compact" style={{ marginBottom: 16 }}>

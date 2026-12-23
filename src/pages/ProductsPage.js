@@ -25,6 +25,9 @@ import { useAppLanguage } from '../utils/localization';
 import { calculateTaxAmountFromPercent, calculateTaxPercentFromAmount, normalizeTaxConfig } from '../utils/productTax';
 import { getProductBrand, getProductSearchText } from '../utils/productSearch';
 import { exportCsv, exportTablePdf } from '../utils/exporters';
+import * as storageLocationsApi from '../api/storageLocations';
+import ShelfAssignField from '../components/ShelfAssignField';
+import { confirmAdditionalShelf, normalizeShelfIds, shelfLabelText } from '../utils/shelves';
 
 function stripInventoryMapsForProductUpdate(payload) {
   if (!payload || typeof payload !== 'object') return payload;
@@ -336,8 +339,15 @@ function ProductsPage() {
   const [leadDays, setLeadDays] = useState(7);
   const [catalogQuery, setCatalogQuery] = useState('');
   const [catalogCategory, setCatalogCategory] = useState('all');
+  const [catalogShelf, setCatalogShelf] = useState('all');
   const [catalogPage, setCatalogPage] = useState(1);
   const [catalogPageSize, setCatalogPageSize] = useState(25);
+  const [selectedProductIds, setSelectedProductIds] = useState([]);
+  const [shelves, setShelves] = useState([]);
+  const [shelfIds, setShelfIds] = useState([]);
+  const [bulkShelfIds, setBulkShelfIds] = useState([]);
+  const [bulkOpen, setBulkOpen] = useState(false);
+  const [bulkSaving, setBulkSaving] = useState(false);
   const [limitUpgradeContext, setLimitUpgradeContext] = useState(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [exportFormat, setExportFormat] = useState('csv');
@@ -471,11 +481,14 @@ function ProductsPage() {
     const query = String(catalogQuery || '').trim().toLowerCase();
     return products.filter((p) => {
       if (catalogCategory !== 'all' && String(p.category || '') !== String(catalogCategory)) return false;
+      const assigned = normalizeShelfIds(p.shelfIds);
+      if (catalogShelf === 'unassigned' && assigned.length) return false;
+      if (catalogShelf !== 'all' && catalogShelf !== 'unassigned' && !assigned.includes(String(catalogShelf))) return false;
       if (!query) return true;
       const hay = `${getProductSearchText(p)} ${productSpec(p) || ''}`.toLowerCase();
       return hay.includes(query);
     });
-  }, [products, catalogCategory, catalogQuery]);
+  }, [products, catalogCategory, catalogShelf, catalogQuery]);
 
   const catalogSummary = useMemo(() => {
     let withStock = 0;
@@ -501,11 +514,61 @@ function ProductsPage() {
 
   useEffect(() => {
     setCatalogPage(1);
-  }, [catalogQuery, catalogCategory, catalogPageSize]);
+  }, [catalogQuery, catalogCategory, catalogShelf, catalogPageSize]);
 
   useEffect(() => {
     if (catalogPage > catalogPageCount) setCatalogPage(catalogPageCount);
   }, [catalogPage, catalogPageCount]);
+
+  useEffect(() => {
+    let ignore = false;
+    storageLocationsApi.listStorageLocations({ includeInactive: true })
+      .then((rows) => { if (!ignore) setShelves(Array.isArray(rows) ? rows : []); })
+      .catch(() => { if (!ignore) setShelves([]); });
+    return () => { ignore = true; };
+  }, []);
+
+  async function createShelf(name) {
+    const created = await storageLocationsApi.createStorageLocation(name);
+    setShelves((prev) => {
+      const next = prev.filter((row) => String(row.id) !== String(created.id));
+      return [...next, created];
+    });
+    return created;
+  }
+
+  async function applyBulkShelves(mode) {
+    if (!canEditProducts) {
+      toast.show(t('Not authorized to edit products'), { type: 'error' });
+      return;
+    }
+    if (!selectedProductIds.length) {
+      toast.show(t('Select products first'), { type: 'error' });
+      return;
+    }
+    if (mode !== 'replace' && !bulkShelfIds.length) {
+      toast.show(t('Choose a shelf'), { type: 'error' });
+      return;
+    }
+    const chosen = products.filter((product) => selectedProductIds.includes(String(product.id || product._id || product.sku)));
+    for (const product of chosen) {
+      const ok = await confirmAdditionalShelf(product.name, product.shelfIds, mode === 'replace' ? bulkShelfIds : [...normalizeShelfIds(product.shelfIds), ...bulkShelfIds], shelves);
+      if (!ok) return;
+    }
+    setBulkSaving(true);
+    try {
+      const result = await productsApi.assignShelves({ productIds: selectedProductIds, shelfIds: bulkShelfIds, mode });
+      const updated = Array.isArray(result?.updated) ? result.updated : [];
+      updated.forEach((row) => dispatch(updateProduct({ id: row.id, shelfIds: row.shelfIds })));
+      setBulkOpen(false);
+      setSelectedProductIds([]);
+      toast.show(t('Shelf assignment saved'), { type: 'success' });
+    } catch (e) {
+      toast.show(String(e?.message || t('Could not assign shelves')), { type: 'error' });
+    } finally {
+      setBulkSaving(false);
+    }
+  }
 
   const productExportHeaders = useMemo(() => ([
     { key: 'name', label: 'Product' },
@@ -516,6 +579,7 @@ function ProductsPage() {
     { key: 'barcode', label: 'Barcode' },
     { key: 'spec', label: 'Spec' },
     { key: 'category', label: 'Category' },
+    { key: 'shelf', label: 'Shelf' },
     { key: 'trackType', label: 'Track Type' },
     { key: 'retailPrice', label: 'Retail Price' },
     { key: 'wholesalePrice', label: 'Wholesale Price' },
@@ -555,6 +619,7 @@ function ProductsPage() {
       barcode: product.barcode || '',
       spec: productSpec(product) || '—',
       category: product.category || 'Uncategorized',
+      shelf: shelfLabelText(product.shelfIds, shelves, 'Unassigned'),
       trackType: String(product.trackType || 'quantity'),
       retailPrice: Number(product.retailPrice != null ? product.retailPrice : product.price || 0),
       wholesalePrice: Number(product.wholesalePrice != null ? product.wholesalePrice : product.price || 0),
@@ -584,7 +649,7 @@ function ProductsPage() {
       trackType: String(variant.trackType || product.trackType || 'quantity')
     }));
     return [baseRow, ...variantRows];
-  }), [currentBranchId, currentInventoryType, exportIncludeVariants, filteredCatalogProducts]);
+  }), [currentBranchId, currentInventoryType, exportIncludeVariants, filteredCatalogProducts, shelves]);
 
   useEffect(() => {
     if (!category && categoryOptions.length > 0) setCategory(categoryOptions[0]);
@@ -594,6 +659,7 @@ function ProductsPage() {
     setName(''); setBrand(''); setSku(''); setPrice(''); setWholesalePrice(''); setWarehousePrice(''); setAgentPrice('');
     setTaxRatePercent(''); setTaxAmount(''); setWholesaleTaxRatePercent(''); setWholesaleTaxAmount(''); setWarehouseTaxRatePercent(''); setWarehouseTaxAmount(''); setAgentTaxRatePercent(''); setAgentTaxAmount('');
     setCategory(categoryOptions[0] || 'General'); setNewCategory('');
+    setShelfIds([]);
     setInitialStock(0); setEditStockQty(0); setLowStock(0); setWholesaleLowStock(0); setWarehouseLowStock(0); setImagePreview('');
     setCostPrice(''); setExpiryDate('');
     setUnitKind('none'); setUnitValue(''); setUnitSymbol('');
@@ -636,6 +702,7 @@ function ProductsPage() {
     setCostPrice(p.costPrice != null ? String(p.costPrice) : '');
     setExpiryDate(p.expiryDate ? String(p.expiryDate).slice(0, 10) : '');
     setCategory(p.category || '');
+    setShelfIds(normalizeShelfIds(p.shelfIds));
     setLowStock(p.lowStock || 0);
     setWholesaleLowStock(p.wholesaleLowStock != null ? p.wholesaleLowStock : (p.lowStock || 0));
     setWarehouseLowStock(p.warehouseLowStock != null ? p.warehouseLowStock : (p.lowStock || 0));
@@ -942,6 +1009,12 @@ function ProductsPage() {
     const isAddSerializedWithManualQty = modalMode === 'add'
       && trackType === 'serialized'
       && (Number(initialStock || 0) > 0 || variantQuantityTotal > 0);
+    if (modalMode === 'edit') {
+        const originalForShelf = products.find(p => (p.id || p._id || p.sku) === editingId);
+        const shelfOk = await confirmAdditionalShelf(name.trim() || originalForShelf?.name, originalForShelf?.shelfIds, shelfIds, shelves);
+        if (!shelfOk) return;
+    }
+
     if (isAddSerializedWithManualQty) {
         toast.show('Serialized products must be stocked with IMEI/serial units after saving', { type: 'error' });
         return;
@@ -992,6 +1065,7 @@ function ProductsPage() {
                 costPrice: Number(costPrice) || 0,
                 expiryDate: expiryDate ? new Date(expiryDate).toISOString() : null,
                 category,
+                shelfIds: normalizeShelfIds(shelfIds),
                 lowStock: Number(lowStock) || 0,
                 wholesaleLowStock: Number(wholesaleLowStock) || 0,
                 warehouseLowStock: Number(warehouseLowStock) || 0,
@@ -1169,6 +1243,7 @@ function ProductsPage() {
             costPrice: Number(costPrice) || 0,
             expiryDate: expiryDate ? new Date(expiryDate).toISOString() : null,
             category,
+            shelfIds: normalizeShelfIds(shelfIds),
             lowStock: Number(lowStock) || 0,
             wholesaleLowStock: Number(wholesaleLowStock) || 0,
             warehouseLowStock: Number(warehouseLowStock) || 0,
@@ -1605,7 +1680,7 @@ function ProductsPage() {
           <div className="card stat-card"><div className="stat-label">{t('Without Stock')}</div><div className="stat-value">{catalogSummary.withoutStock}</div></div>
         </div>
         <h2 className="section-title">{t('Catalog')}</h2>
-        <div style={{ display: 'grid', gridTemplateColumns: '1.5fr 1fr', gap: 12, marginBottom: 12 }}>
+        <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr 1fr auto', gap: 12, marginBottom: 12 }}>
           <label>
             <div className="field-label">{t('Search')}</div>
             <input className="input" value={catalogQuery} onChange={(e) => setCatalogQuery(e.target.value)} placeholder={t('Name, brand, SKU, barcode, spec')} />
@@ -1617,11 +1692,34 @@ function ProductsPage() {
               {categoryOptions.map((item) => <option key={item} value={item}>{item}</option>)}
             </select>
           </label>
+          <label>
+            <div className="field-label">{t('Shelf')}</div>
+            <select className="select" value={catalogShelf} onChange={(e) => setCatalogShelf(e.target.value)}>
+              <option value="all">{t('All Shelves')}</option>
+              <option value="unassigned">{t('Unassigned')}</option>
+              {shelves.map((shelf) => <option key={shelf.id} value={shelf.id}>{shelf.name}{shelf.active === false ? ` (${t('Inactive')})` : ''}</option>)}
+            </select>
+          </label>
+          {canEditProducts && (
+            <button className="btn" type="button" onClick={() => { setBulkShelfIds([]); setBulkOpen(true); }} disabled={!selectedProductIds.length}>
+              {t('Assign Shelf')} ({selectedProductIds.length})
+            </button>
+          )}
         </div>
         <div className="table-wrap">
         <table className="table products-catalog-table">
           <thead>
             <tr>
+              <th align="left">
+                <input
+                  type="checkbox"
+                  checked={pagedCatalogProducts.length > 0 && pagedCatalogProducts.every((product) => selectedProductIds.includes(String(product.id || product._id || product.sku)))}
+                  onChange={(event) => {
+                    const pageIds = pagedCatalogProducts.map((product) => String(product.id || product._id || product.sku));
+                    setSelectedProductIds((prev) => event.target.checked ? Array.from(new Set([...prev, ...pageIds])) : prev.filter((id) => !pageIds.includes(id)));
+                  }}
+                />
+              </th>
               <th align="left">{t('Image')}</th>
               <th align="left">{t('Name')}</th>
               <th align="left">{t('Brand')}</th>
@@ -1630,6 +1728,7 @@ function ProductsPage() {
               <th align="left">{t('Barcode')}</th>
               <th align="left">{t('Price')}</th>
               <th align="left">{t('Category')}</th>
+              <th align="left">{t('Shelf')}</th>
               <th align="left">{t('Low')}</th>
               <th align="left">{t('Stock')} ({currentBranchLabel})</th>
               <th></th>
@@ -1638,6 +1737,16 @@ function ProductsPage() {
           <tbody>
             {pagedCatalogProducts.map(p => (
               <tr key={p.id || p._id || p.sku}>
+                <td>
+                  <input
+                    type="checkbox"
+                    checked={selectedProductIds.includes(String(p.id || p._id || p.sku))}
+                    onChange={(event) => {
+                      const id = String(p.id || p._id || p.sku);
+                      setSelectedProductIds((prev) => event.target.checked ? Array.from(new Set([...prev, id])) : prev.filter((item) => item !== id));
+                    }}
+                  />
+                </td>
                 <td>
                   {p.image ? <img src={p.image} alt={p.name} className="thumb" /> : <span style={{ color: '#94a3b8' }}>—</span>}
                 </td>
@@ -1666,6 +1775,7 @@ function ProductsPage() {
                   })()}
                 </td>
                 <td className="category-cell">{p.category || '-'}</td>
+                <td>{shelfLabelText(p.shelfIds, shelves, t('Unassigned'))}</td>
                 <td>{p.lowStock ?? 0}</td>
                 <td>
                   {Array.isArray(p.variants) && p.variants.length > 0 ? (
@@ -1781,7 +1891,7 @@ function ProductsPage() {
             ))}
             {filteredCatalogProducts.length === 0 ? (
               <tr>
-                <td colSpan="11" style={{ padding: 12, color: '#64748b' }}>{t('No products match the current search or filter.')}</td>
+                <td colSpan="13" style={{ padding: 12, color: '#64748b' }}>{t('No products match the current search or filter.')}</td>
               </tr>
             ) : null}
           </tbody>
@@ -2009,6 +2119,16 @@ function ProductsPage() {
                     <select className="select" value={category} onChange={e => setCategory(e.target.value)} style={{ display: 'block', width: '100%' }}>
                         {categoryOptions.map(c => <option key={c} value={c}>{c}</option>)}
                     </select>
+                </div>
+                <div style={{ gridColumn: '1 / -1' }}>
+                    <ShelfAssignField
+                      shelves={shelves}
+                      value={shelfIds}
+                      onChange={setShelfIds}
+                      onCreate={canEditProducts || canAddProducts ? createShelf : undefined}
+                      label={t('Shelf / Storage Location')}
+                      hint={t('Optional. Assigning a shelf does not change stock quantity.')}
+                    />
                 </div>
                 <div>
                      <label className="label">{t('New Category')}</label>
@@ -2632,6 +2752,29 @@ function ProductsPage() {
         resourceType="product"
         toast={toast}
       />
+      {bulkOpen && (
+        <Modal
+          title={t('Assign Shelf')}
+          onClose={() => setBulkOpen(false)}
+          footer={(
+            <>
+              <button className="btn" type="button" onClick={() => setBulkOpen(false)}>{t('Cancel')}</button>
+              <button className="btn" type="button" disabled={bulkSaving} onClick={() => applyBulkShelves('remove')}>{t('Remove Shelf')}</button>
+              <button className="btn btn-primary" type="button" disabled={bulkSaving} onClick={() => applyBulkShelves('add')}>{bulkSaving ? t('Saving…') : t('Assign')}</button>
+            </>
+          )}
+        >
+          <div className="section-note" style={{ marginBottom: 12 }}>{t('Selected products')}: {selectedProductIds.length}. {t('Shelf assignment does not change stock quantities.')}</div>
+          <ShelfAssignField
+            shelves={shelves}
+            value={bulkShelfIds}
+            onChange={setBulkShelfIds}
+            onCreate={createShelf}
+            label={t('Shelf / Storage Location')}
+            hint={t('If a product is already on another shelf, you will be asked to confirm before it is also placed here.')}
+          />
+        </Modal>
+      )}
       <BarcodeScannerModal
         title={t('Scan IMEI Barcode')}
         open={serializedCameraOpen}

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSelector } from 'react-redux';
 import { useAppLanguage } from '../utils/localization';
 import * as stockCountsApi from '../api/stockCounts';
+import * as storageLocationsApi from '../api/storageLocations';
+import { normalizeShelfIds, shelfLabelText } from '../utils/shelves';
 
 const PAGE_SIZES = [25, 50, 100];
 const EMPTY_LINES = [];
@@ -118,6 +120,9 @@ export default function StockCountPage() {
   const [pageSize, setPageSize] = useState(50);
   const [saveState, setSaveState] = useState('saved');
   const [pendingSubmit, setPendingSubmit] = useState(false);
+  const [countMethod, setCountMethod] = useState('standard');
+  const [shelves, setShelves] = useState([]);
+  const [collapsedShelves, setCollapsedShelves] = useState({});
   const [decision, setDecision] = useState('');
   const [remark, setRemark] = useState('');
   const draftRef = useRef({});
@@ -156,6 +161,14 @@ export default function StockCountPage() {
   useEffect(() => {
     loadList().catch((err) => setError(err.message || 'Could not load stock counts'));
   }, [loadList]);
+
+  useEffect(() => {
+    let ignore = false;
+    storageLocationsApi.listStorageLocations({ includeInactive: true })
+      .then((rows) => { if (!ignore) setShelves(Array.isArray(rows) ? rows : []); })
+      .catch(() => { if (!ignore) setShelves([]); });
+    return () => { ignore = true; };
+  }, []);
 
   useEffect(() => {
     if (countableBranches.some((branch) => String(branch.id) === String(branchId))) return;
@@ -237,7 +250,8 @@ export default function StockCountPage() {
       const created = await stockCountsApi.createStockCount({
         branchId,
         inventoryType: branch?.branchType || 'retail',
-        title: 'Full Stock Count'
+        countMethod,
+        title: countMethod === 'location' ? 'Location-Based Stock Count' : 'Full Stock Count'
       });
       draftRef.current = {};
       setDraft({});
@@ -293,15 +307,17 @@ export default function StockCountPage() {
 
   function exportCsv() {
     const lines = count?.lines || [];
-    const header = ['Product', 'SKU', 'Category', 'Expiry', 'Opening', 'Received', 'Sold', 'Other', 'Expected', 'Actual', 'Difference', 'Shortage amount', 'Overage amount', 'Counted by', 'Status'];
+    const header = ['Product', 'SKU', 'Category', 'Shelf', 'Batch', 'Expiry', 'Selling Price', 'Cost Price', 'Opening', 'Received', 'Sold', 'Other', 'Expected', 'Actual', 'Difference', 'Variance Value', 'Shortage amount', 'Overage amount', 'Counted by', 'Counted at', 'Status'];
     const body = lines.map((line) => {
       const diff = differenceOf(line, draft[line.lineKey]);
       const money = lineMoney(line, draft[line.lineKey]);
+      const variance = diff == null ? '' : Math.round(diff * Number(line.costPrice || 0) * 100) / 100;
       return [
-        line.name, line.sku, line.category, line.expiryDate ? formatDay(line.expiryDate) : '',
+        line.name, line.sku, line.category, shelfLabelText(line.shelfIds, shelves, 'Unassigned'), line.batchNumber || '', line.expiryDate ? formatDay(line.expiryDate) : '',
+        line.sellingPrice ?? '', line.costPrice ?? '',
         line.openingQty, line.receivedQty, line.soldQty, line.otherQty, line.expectedQty,
-        draft[line.lineKey] ?? (line.actualQty ?? ''), diff ?? '', money.shortage ?? '', money.overage ?? '',
-        line.countedByName || '', lineStatus(line, draft[line.lineKey])
+        draft[line.lineKey] ?? (line.actualQty ?? ''), diff ?? '', variance, money.shortage ?? '', money.overage ?? '',
+        line.countedByName || '', line.countedAt ? formatWhen(line.countedAt) : '', lineStatus(line, draft[line.lineKey])
       ];
     });
     const csv = [header, ...body].map((row) => row.map((cell) => `"${String(cell ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
@@ -341,14 +357,45 @@ export default function StockCountPage() {
       if (filter === 'pending' && status !== 'pending') return false;
       if (filter === 'counted' && status === 'pending') return false;
       if (!needle) return true;
-      return `${line.name} ${line.sku} ${line.category}`.toLowerCase().includes(needle);
+      return `${line.name} ${line.sku} ${line.category} ${shelfLabelText(line.shelfIds, shelves, 'Unassigned')}`.toLowerCase().includes(needle);
     });
-  }, [lines, draft, filter, query]);
+  }, [lines, draft, filter, query, shelves]);
 
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, pageCount);
   const visible = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
   const editable = canWriteThis && count?.status === 'draft';
+  const locationMode = count?.countMethod === 'location';
+  const shelfGroups = useMemo(() => {
+    if (!locationMode) return [];
+    const groups = [];
+    const byId = new Map();
+    const ensure = (id, name) => {
+      if (!byId.has(id)) {
+        const group = { id, name, lines: [] };
+        byId.set(id, group);
+        groups.push(group);
+      }
+      return byId.get(id);
+    };
+    (Array.isArray(shelves) ? shelves : [])
+      .slice()
+      .sort((a, b) => Number(a.sortOrder || 0) - Number(b.sortOrder || 0) || String(a.name).localeCompare(String(b.name)))
+      .forEach((shelf) => ensure(String(shelf.id), `${shelf.name}${shelf.active === false ? ' (inactive)' : ''}`));
+    ensure('__unassigned__', 'Unassigned Products');
+    filtered.forEach((line) => {
+      const ids = normalizeShelfIds(line.shelfIds);
+      if (!ids.length) {
+        byId.get('__unassigned__').lines.push(line);
+        return;
+      }
+      ids.forEach((id) => {
+        const shelf = shelves.find((row) => String(row.id) === id);
+        ensure(id, shelf ? `${shelf.name}${shelf.active === false ? ' (inactive)' : ''}` : id).lines.push(line);
+      });
+    });
+    return groups.filter((group) => group.lines.length > 0);
+  }, [filtered, locationMode, shelves]);
   const openRows = rows.filter((row) => ['draft', 'paused', 'pending_approval', 'pending_director', 'pending_manager'].includes(row.status));
   const historyRows = rows.filter((row) => ['approved', 'rejected', 'pending_approval', 'pending_director', 'pending_manager'].includes(row.status));
 
@@ -380,7 +427,7 @@ export default function StockCountPage() {
               <span className={`stock-count-pill status-${count.status}`}>{t(statusLabel(count.status))}</span>
             </div>
             <div className="stock-count-sub">
-              {count.title || t('Full Stock Count')} · {inventoryLabel(count.inventoryType)} · {count.branchName || t('Branch')} · {formatWhen(count.startedAt)}
+              {count.title || t('Full Stock Count')} · {locationMode ? t('Location-Based') : t('Standard')} · {inventoryLabel(count.inventoryType)} · {count.branchName || t('Branch')} · {formatWhen(count.startedAt)}
             </div>
             <div className="stock-count-sub">
               {t('Worked on by')} {peopleOnCount(count)}
@@ -396,6 +443,9 @@ export default function StockCountPage() {
             )}
             {canWriteThis && count.status === 'draft' && (
               <button className="btn" type="button" disabled={!!busy} onClick={() => runAction('pause', () => stockCountsApi.pauseStockCount(count._id))}>{t('Pause')}</button>
+            )}
+            {canWriteThis && ['draft', 'paused'].includes(count.status) && (
+              <button className="btn" type="button" disabled={!!busy || saveState === 'saving'} onClick={() => flushDraft().catch((err) => setError(err.message || 'Could not save the count'))}>{t('Save Draft')}</button>
             )}
             <button className="btn" type="button" onClick={exportCsv}>{t('Export')}</button>
             {canWriteThis && ['draft', 'paused'].includes(count.status) && (
@@ -419,8 +469,13 @@ export default function StockCountPage() {
         </div>
         {error && <div className="stock-count-banner error">{error}</div>}
         <div className="stock-count-banner info">
-          {t('Sales and receipts continue while you count. Expected = Opening + Received − Sold + Other. Submit sends the count to the director, then a different manager. Stock updates only after the manager approves, and that difference is written into inventory history. Serialized phones are recorded only, so IMEIs are not created or removed.')}
+          {t('Sales and receipts continue while you count. Expected = Opening + Received − Sold + Other. A counted product keeps the expected quantity from the moment it was physically counted. Submit sends the count to the director, then a different manager. Stock updates only after the manager approves, and that difference is written into inventory history. Serialized phones are recorded only, so IMEIs are not created or removed.')}
         </div>
+        {locationMode && (
+          <div className="stock-count-banner info">
+            {t('Shelves organise this worksheet. Quantities remain the branch totals, so a product on more than one shelf is counted once and is not added twice to inventory.')}
+          </div>
+        )}
         <div className="stock-count-cards">
           {[
             ['all', cards.products, 'Products', 'neutral'],
@@ -443,11 +498,15 @@ export default function StockCountPage() {
             <span className="stock-count-card-value">{formatMoney(currency, cards.overageValue)}</span>
             <span>{t('Overage amount')}</span>
           </div>
+          <div className="stock-count-card tone-blue">
+            <span className="stock-count-card-value">{formatMoney(currency, cards.overageValue - cards.shortageValue)}</span>
+            <span>{t('Net Variance Value')}</span>
+          </div>
         </div>
         <div className="stock-count-toolbar">
           <div className="stock-count-tabs">
             {[
-              ['all', 'All Products', cards.products],
+              ['all', locationMode ? 'All Locations' : 'All Products', cards.products],
               ['shortage', 'Shortages', cards.shortages],
               ['overage', 'Overages', cards.overages],
               ['pending', 'Pending', cards.pending]
@@ -459,6 +518,90 @@ export default function StockCountPage() {
           </div>
           <input value={query} onChange={(event) => { setQuery(event.target.value); setPage(1); }} placeholder={t('Search product (name or SKU)')} />
         </div>
+        {locationMode ? (
+          <div className="stock-count-shelves">
+            {shelfGroups.map((group) => {
+              const counted = group.lines.filter((line) => lineStatus(line, draft[line.lineKey]) !== 'pending').length;
+              const percent = group.lines.length ? Math.round((counted / group.lines.length) * 100) : 0;
+              const collapsed = !!collapsedShelves[group.id];
+              return (
+                <section key={group.id} className="stock-count-shelf">
+                  <button type="button" className="stock-count-shelf-head" onClick={() => setCollapsedShelves((prev) => ({ ...prev, [group.id]: !prev[group.id] }))}>
+                    <div>
+                      <strong>{group.name}</strong>
+                      <span>{group.lines.length} {t('Products')}</span>
+                    </div>
+                    <div className="stock-count-shelf-progress">
+                      <span>{counted}/{group.lines.length} {counted === group.lines.length ? t('Completed') : counted === 0 ? t('Not Started') : t('Counted')}</span>
+                      <span className="stock-count-shelf-bar"><span style={{ width: `${percent}%` }} /></span>
+                      <span>{percent}%</span>
+                      <span>{collapsed ? '▾' : '▴'}</span>
+                    </div>
+                  </button>
+                  {!collapsed && (
+                    <div className="stock-count-table-wrap">
+                      <table className="stock-count-table">
+                        <thead>
+                          <tr>
+                            <th>#</th>
+                            <th>{t('Product (SKU)')}</th>
+                            <th>{t('Selling Price')}</th>
+                            <th>{t('Cost Price')}</th>
+                            <th>{t('Batch')}</th>
+                            <th>{t('Expiry')}</th>
+                            <th>{t('Opening Qty')}</th>
+                            <th>{t('Received')}</th>
+                            <th>{t('Sales')}</th>
+                            <th>{t('Other')}</th>
+                            <th>{t('Expected Qty')}</th>
+                            <th>{t('Actual Qty')}</th>
+                            <th>{t('Difference')}</th>
+                            <th>{t('Variance Value')}</th>
+                            <th>{t('Status')}</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {group.lines.map((line, index) => {
+                            const status = lineStatus(line, draft[line.lineKey]);
+                            const diff = differenceOf(line, draft[line.lineKey]);
+                            const actualValue = draft[line.lineKey] !== undefined ? draft[line.lineKey] : (line.actualQty ?? '');
+                            const variance = diff == null ? null : Math.round(diff * Number(line.costPrice || 0) * 100) / 100;
+                            const multi = normalizeShelfIds(line.shelfIds).length > 1;
+                            return (
+                              <tr key={`${group.id}-${line.lineKey}`}>
+                                <td>{index + 1}</td>
+                                <td>
+                                  <div className="stock-count-product">{line.name}</div>
+                                  <div className="stock-count-sku">{line.sku}{multi ? ` · ${t('Also on another shelf — counted once')}` : ''}{line.countedAt ? ` · ${formatWhen(line.countedAt)}` : ''}</div>
+                                </td>
+                                <td>{formatMoney(currency, line.sellingPrice || 0)}</td>
+                                <td>{formatMoney(currency, line.costPrice || 0)}</td>
+                                <td>{line.batchNumber || '—'}</td>
+                                <td>{line.expiryDate ? formatDay(line.expiryDate) : '—'}</td>
+                                <td>{line.openingQty}</td>
+                                <td>{line.receivedQty}</td>
+                                <td>{line.soldQty}</td>
+                                <td>{line.otherQty || 0}</td>
+                                <td>{line.expectedQty}</td>
+                                <td>
+                                  <input className="stock-count-actual" inputMode="decimal" disabled={!editable} value={actualValue} onChange={(event) => updateActual(line.lineKey, event.target.value)} />
+                                </td>
+                                <td className={diff == null ? '' : diff < 0 ? 'diff-down' : diff > 0 ? 'diff-up' : ''}>{diff == null ? '—' : (diff > 0 ? `+${diff}` : diff)}</td>
+                                <td className={variance == null ? '' : variance < 0 ? 'diff-down' : variance > 0 ? 'diff-up' : ''}>{variance == null ? '—' : formatMoney(currency, variance)}</td>
+                                <td><span className={`stock-count-status ${status}`}>{t(status === 'pending' ? 'Pending' : status === 'matched' ? 'Matched' : status === 'shortage' ? 'Shortage' : 'Overage')}</span></td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+            {shelfGroups.length === 0 && <div className="stock-count-empty">{loading ? t('Loading…') : t('No products in this view')}</div>}
+          </div>
+        ) : (
         <div className="stock-count-table-wrap">
           <table className="stock-count-table">
             <thead>
@@ -466,6 +609,10 @@ export default function StockCountPage() {
                 <th>#</th>
                 <th>{t('Product')}</th>
                 <th>{t('Category')}</th>
+                <th>{t('Shelf')}</th>
+                <th>{t('Selling Price')}</th>
+                <th>{t('Cost Price')}</th>
+                <th>{t('Batch')}</th>
                 <th>{t('Expiry')}</th>
                 <th>{t('Opening')}</th>
                 <th>{t('Received')}</th>
@@ -474,6 +621,7 @@ export default function StockCountPage() {
                 <th>{t('Expected')}</th>
                 <th>{t('Actual')}</th>
                 <th>{t('Difference')}</th>
+                <th>{t('Variance Value')}</th>
                 <th>{t('Shortage amount')}</th>
                 <th>{t('Overage amount')}</th>
                 <th>{t('Status')}</th>
@@ -493,6 +641,10 @@ export default function StockCountPage() {
                       <div className="stock-count-sku">{line.sku}{line.trackType === 'serialized' ? ' · IMEI' : ''}{line.batchNumber ? ` · ${line.batchNumber}` : ''}{line.countedByName ? ` · ${line.countedByName}` : ''}</div>
                     </td>
                     <td>{line.category || '—'}</td>
+                    <td>{shelfLabelText(line.shelfIds, shelves, t('Unassigned'))}</td>
+                    <td>{formatMoney(currency, line.sellingPrice || 0)}</td>
+                    <td>{formatMoney(currency, line.costPrice || 0)}</td>
+                    <td>{line.batchNumber || '—'}</td>
                     <td>{line.expiryDate ? formatDay(line.expiryDate) : '—'}</td>
                     <td>{line.openingQty}</td>
                     <td>{line.receivedQty}</td>
@@ -509,6 +661,7 @@ export default function StockCountPage() {
                       />
                     </td>
                     <td className={diff == null ? '' : diff < 0 ? 'diff-down' : diff > 0 ? 'diff-up' : ''}>{diff == null ? '—' : (diff > 0 ? `+${diff}` : diff)}</td>
+                    <td className={diff == null ? '' : diff < 0 ? 'diff-down' : diff > 0 ? 'diff-up' : ''}>{diff == null ? '—' : formatMoney(currency, Math.round(diff * Number(line.costPrice || 0) * 100) / 100)}</td>
                     <td className={money.shortage ? 'diff-down' : ''}>{money.shortage == null ? '—' : formatMoney(currency, money.shortage)}</td>
                     <td className={money.overage ? 'diff-up' : ''}>{money.overage == null ? '—' : formatMoney(currency, money.overage)}</td>
                     <td><span className={`stock-count-status ${status}`}>{t(status === 'pending' ? 'Pending' : status === 'matched' ? 'Matched' : status === 'shortage' ? 'Shortage' : 'Overage')}</span></td>
@@ -516,12 +669,12 @@ export default function StockCountPage() {
                 );
               })}
               {visible.length === 0 && (
-                <tr><td colSpan={14} className="stock-count-empty">{loading ? t('Loading…') : t('No products in this view')}</td></tr>
+                <tr><td colSpan={19} className="stock-count-empty">{loading ? t('Loading…') : t('No products in this view')}</td></tr>
               )}
             </tbody>
             <tfoot>
               <tr>
-                <td colSpan={4}>{t('Page totals')}</td>
+                <td colSpan={9}>{t('Page totals')}</td>
                 <td>{totals.opening}</td>
                 <td>{totals.received}</td>
                 <td>{totals.sold}</td>
@@ -532,6 +685,7 @@ export default function StockCountPage() {
                   <div className="diff-down">-{totals.shortageQty}</div>
                   <div className="diff-up">+{totals.overageQty}</div>
                 </td>
+                <td>{formatMoney(currency, totals.overageAmount - totals.shortageAmount)}</td>
                 <td className="diff-down">{formatMoney(currency, totals.shortageAmount)}</td>
                 <td className="diff-up">{formatMoney(currency, totals.overageAmount)}</td>
                 <td />
@@ -539,6 +693,8 @@ export default function StockCountPage() {
             </tfoot>
           </table>
         </div>
+        )}
+        {!locationMode && (
         <div className="stock-count-pager">
           <label>
             {t('Show')}
@@ -551,6 +707,7 @@ export default function StockCountPage() {
           <span>{safePage} / {pageCount}</span>
           <button className="btn" type="button" disabled={safePage >= pageCount} onClick={() => setPage(safePage + 1)}>{t('Next')}</button>
         </div>
+        )}
         {decision && (
           <div className="stock-count-remark">
             <form onSubmit={(event) => { event.preventDefault(); confirmDecision(); }}>
@@ -587,6 +744,18 @@ export default function StockCountPage() {
         </button>
       </div>
       {view !== 'history' && (
+        <div className="stock-count-choices">
+          <button type="button" className={`stock-count-choice ${countMethod === 'standard' ? 'active' : ''}`} onClick={() => setCountMethod('standard')}>
+            <strong>{t('Standard Stock Count')}</strong>
+            <span>{t('Count every product in one continuous table. This keeps the existing stock count method.')}</span>
+          </button>
+          <button type="button" className={`stock-count-choice ${countMethod === 'location' ? 'active' : ''}`} onClick={() => setCountMethod('location')}>
+            <strong>{t('Location-Based Stock Count')}</strong>
+            <span>{t('Group products by shelf. Every shelf stays in one worksheet, and unassigned products remain countable.')}</span>
+          </button>
+        </div>
+      )}
+      {view !== 'history' && (
         <div className="stock-count-start">
           <label>
             {t('Branch')}
@@ -610,7 +779,7 @@ export default function StockCountPage() {
             <button key={row._id} type="button" className="stock-count-history-row" onClick={() => openCount(row._id)}>
               <div>
                 <strong>{row.number}</strong>
-                <span>{row.branchName} · {inventoryLabel(row.inventoryType)} · {formatWhen(row.startedAt)} · {t('Worked on by')} {peopleOnCount(row)}</span>
+                <span>{row.branchName} · {row.countMethod === 'location' ? t('Location-Based') : t('Standard')} · {inventoryLabel(row.inventoryType)} · {formatWhen(row.startedAt)} · {t('Worked on by')} {peopleOnCount(row)}</span>
               </div>
               <span className={`stock-count-pill status-${row.status}`}>{t(statusLabel(row.status))}</span>
             </button>

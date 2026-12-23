@@ -24,6 +24,9 @@ import LoadingDots from '../components/LoadingDots';
 import { useAppLanguage } from '../utils/localization';
 import { formatDateTime, getOperationSearchValues, getProductDisplayMeta, matchesDateField, matchesFilterText, withItemNames } from '../utils/inventoryFilters';
 import { canCompleteManagerStageAsActor, directorApproverNameFromRow } from '../utils/approvalAuth';
+import * as storageLocationsApi from '../api/storageLocations';
+import ShelfAssignField from '../components/ShelfAssignField';
+import { confirmAdditionalShelf, normalizeShelfIds, shelfLabelText } from '../utils/shelves';
 
 function PurchasesPage() {
   const products = useSelector(s => s.products.products);
@@ -44,6 +47,8 @@ function PurchasesPage() {
   const [cost, setCost] = useState('');
   const [expiryDate, setExpiryDate] = useState('');
   const [note, setNote] = useState('');
+  const [shelves, setShelves] = useState([]);
+  const [shelfIds, setShelfIds] = useState([]);
   const [serializedEntriesText, setSerializedEntriesText] = useState('');
   const [serializedScanInput, setSerializedScanInput] = useState('');
   const [serializedBatchMode, setSerializedBatchMode] = useState(true);
@@ -111,11 +116,27 @@ function PurchasesPage() {
   useEffect(() => {
     if (!selectedProduct) {
       setCost('');
+      setShelfIds([]);
       return;
     }
     const nextCost = Number(selectedProduct.costPrice || 0);
     setCost(Number.isFinite(nextCost) ? String(nextCost) : '');
+    setShelfIds(normalizeShelfIds(selectedProduct.shelfIds));
   }, [productId, variantId, selectedProduct]);
+
+  useEffect(() => {
+    let ignore = false;
+    storageLocationsApi.listStorageLocations({ includeInactive: true })
+      .then((rows) => { if (!ignore) setShelves(Array.isArray(rows) ? rows : []); })
+      .catch(() => { if (!ignore) setShelves([]); });
+    return () => { ignore = true; };
+  }, []);
+
+  async function createShelf(name) {
+    const created = await storageLocationsApi.createStorageLocation(name);
+    setShelves((prev) => [...prev.filter((row) => String(row.id) !== String(created.id)), created]);
+    return created;
+  }
   const serializedEntries = useMemo(() => String(serializedEntriesText || '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).map(line => {
     const parts = line.split(/[,\t|]/).map(part => part.trim()).filter(Boolean);
     return { imei: parts[0] || '', serialNumber: parts[1] || parts[0] || '' };
@@ -258,6 +279,10 @@ function PurchasesPage() {
       setSaving(false);
       return;
     }
+    if (!nextItems && selectedProduct) {
+      const shelfOk = await confirmAdditionalShelf(selectedProduct.name, selectedProduct.shelfIds, shelfIds, shelves);
+      if (!shelfOk) return;
+    }
     const cpu = factor > 0 ? (price / factor) : price;
     let supplierName = supplier.trim() || '';
     if (supplierName) {
@@ -302,6 +327,7 @@ function PurchasesPage() {
         costPerUnit: cpu,
         expiryDate: expiryDate || undefined,
         remark: note.trim() || '',
+        shelfIds: normalizeShelfIds(shelfIds),
         status: 'accepted'
       })]).map((item) => withItemNames(products, item))
     };
@@ -397,11 +423,13 @@ function PurchasesPage() {
     }
   }
 
-  function addCurrentItem() {
+  async function addCurrentItem() {
     if (!selectedProduct || !branchId || (selectedTrackType === 'serialized' ? serializedEntries.length <= 0 : qty <= 0)) {
       toast.show('Select product/branch and quantity', { type: 'error' });
       return;
     }
+    const shelfOk = await confirmAdditionalShelf(selectedProduct.name, selectedProduct.shelfIds, shelfIds, shelves);
+    if (!shelfOk) return;
     const price = Number(cost) || 0;
     const prod = selectedProduct;
     const pack = (prod?.packs || []).find(pk => pk.name === packName);
@@ -424,6 +452,7 @@ function PurchasesPage() {
       costPerUnit: cpu,
       expiryDate: expiryDate || undefined,
       remark: note.trim() || '',
+      shelfIds: normalizeShelfIds(shelfIds),
       status: 'accepted'
     })]);
     setQty(1);
@@ -433,6 +462,7 @@ function PurchasesPage() {
     setCost('');
     setExpiryDate('');
     setNote('');
+    setShelfIds([]);
     setSerializedEntriesText('');
     setSerializedScanInput('');
   }
@@ -725,6 +755,19 @@ function PurchasesPage() {
               <div className="field-label">{t('Expiry Date')}</div>
               <input className="input" type="date" value={expiryDate} onChange={e => setExpiryDate(e.target.value)} />
             </label>
+            <div style={{ gridColumn: '1 / -1' }}>
+              <ShelfAssignField
+                shelves={shelves}
+                value={shelfIds}
+                onChange={setShelfIds}
+                onCreate={createShelf}
+                label={t('Shelf / Storage Location')}
+                hint={selectedProduct
+                  ? `${t('Current shelf')}: ${shelfLabelText(selectedProduct.shelfIds, shelves, t('Unassigned'))}. ${t('Keep the current shelves to retain them, or change the selection. This records where stock is organised, not a separate shelf quantity.')}`
+                  : t('Optional. Select the product first to see its current shelf.')}
+              />
+              <div className="section-note">{t('Saving the selected shelves updates the product record after the purchase is approved. It does not store a separate quantity on that shelf.')}</div>
+            </div>
             <label style={{ gridColumn: '1 / -1' }}>
               <div className="field-label">{t('Remark')}</div>
               <input className="input" placeholder={t('Optional note')} value={note} onChange={e => setNote(e.target.value)} />
@@ -740,6 +783,7 @@ function PurchasesPage() {
                   <th align="left">Base Units</th>
                   <th align="left">Serialized</th>
                   <th align="left">Supplier</th>
+                  <th align="left">{t('Shelf')}</th>
                   <th align="left"></th>
                 </tr>
               </thead>
@@ -755,6 +799,7 @@ function PurchasesPage() {
                       <td>{item.baseUnits}</td>
                       <td>{Array.isArray(item.serializedEntries) && item.serializedEntries.length > 0 ? item.serializedEntries.length : '—'}</td>
                       <td>{item.supplier || '—'}</td>
+                      <td>{shelfLabelText(item.shelfIds, shelves, t('Retain current'))}</td>
                       <td><button className="btn" onClick={() => removeItem(item.lineId)}>Remove</button></td>
                     </tr>
                   );

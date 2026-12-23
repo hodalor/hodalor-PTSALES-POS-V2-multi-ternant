@@ -19,6 +19,9 @@ import { clampAvailableQuantity, getProductStockAtBranch, getReservedLineQuantit
 import { formatDateTime, getOperationSearchValues, getProductDisplayMeta, matchesDateField, matchesFilterText, withItemNames } from '../utils/inventoryFilters';
 import { findLoadedSerializedUnit, findProductByScanCode, mergeSerializedUnitLine, productTrackType } from '../utils/transferScan';
 import { canCompleteManagerStageAsActor, directorApproverNameFromRow } from '../utils/approvalAuth';
+import * as storageLocationsApi from '../api/storageLocations';
+import ShelfAssignField from '../components/ShelfAssignField';
+import { confirmAdditionalShelf, normalizeShelfIds, shelfLabelText } from '../utils/shelves';
 
 function labelForArea(area, op, t) {
   const prefix = String(area || 'wholesale').toLowerCase() === 'warehouse' ? t('Warehouse') : t('Distribution');
@@ -246,6 +249,8 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
   const [transactionTitle, setTransactionTitle] = useState('');
   const [reason, setReason] = useState('');
   const [remark, setRemark] = useState('');
+  const [shelves, setShelves] = useState([]);
+  const [shelfIds, setShelfIds] = useState([]);
 
   const selectedProduct = useMemo(() => products.find(product => String(product.id) === String(productId)) || null, [productId, products]);
   const filteredProducts = useMemo(() => {
@@ -272,7 +277,22 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
     }
     const nextCost = Number(selectedProduct.costPrice || 0);
     setCost(Number.isFinite(nextCost) ? String(nextCost) : '');
+    if (operationType === 'purchase') setShelfIds(normalizeShelfIds(selectedProduct.shelfIds));
   }, [operationType, productId, variantId, selectedProduct]);
+
+  useEffect(() => {
+    let ignore = false;
+    storageLocationsApi.listStorageLocations({ includeInactive: true })
+      .then((rows) => { if (!ignore) setShelves(Array.isArray(rows) ? rows : []); })
+      .catch(() => { if (!ignore) setShelves([]); });
+    return () => { ignore = true; };
+  }, []);
+
+  async function createShelf(name) {
+    const created = await storageLocationsApi.createStorageLocation(name);
+    setShelves((prev) => [...prev.filter((row) => String(row.id) !== String(created.id)), created]);
+    return created;
+  }
   const grants = useMemo(() => (Array.isArray(auth.grants) ? auth.grants : []), [auth.grants]);
   const canDirectorApprove = roleLower === 'superadmin' || roleLower === 'admin' || roleLower === 'director'
     || (normalizedArea === 'warehouse' ? grants.includes('approve_warehouse_director') : grants.includes('approve_distribution_director'));
@@ -617,6 +637,7 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
     setSupplier('');
     setReason('');
     setRemark('');
+    setShelfIds([]);
     setItems([]);
     setSerializedUnits([]);
     setSerializedUnitsQuery('');
@@ -946,10 +967,14 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
     }
   }
 
-  function addCurrentItem() {
+  async function addCurrentItem() {
     if (createBlockedMessage) {
       toast.show(createBlockedMessage, { type: 'error' });
       return;
+    }
+    if (operationType === 'purchase' && selectedProduct) {
+      const shelfOk = await confirmAdditionalShelf(selectedProduct.name, selectedProduct.shelfIds, shelfIds, shelves);
+      if (!shelfOk) return;
     }
     if (!productId) {
       toast.show(t('Select a product'), { type: 'error' });
@@ -986,9 +1011,11 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
       supplier: supplier.trim(),
       reason: reason.trim(),
       remark: remark.trim(),
+      shelfIds: operationType === 'purchase' ? normalizeShelfIds(shelfIds) : [],
       status: 'accepted'
     })]);
     setVariantId('');
+    setShelfIds([]);
     setQty(1);
     setPackName('');
     setCost('');
@@ -1019,6 +1046,10 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
     if (!nextItems && (!Number.isFinite(Number(qty)) || Number(qty) <= 0)) {
       toast.show(t('Quantity must be greater than zero'), { type: 'error' });
       return;
+    }
+    if (!nextItems && operationType === 'purchase' && selectedProduct) {
+      const shelfOk = await confirmAdditionalShelf(selectedProduct.name, selectedProduct.shelfIds, shelfIds, shelves);
+      if (!shelfOk) return;
     }
     if (!nextItems && quantityIsCapped && Number(qty) > maxEntry) {
       toast.show(t('Quantity cannot exceed available stock ({count})', { count: selectedPack ? `${maxEntry} ${selectedPack.name}` : remainingAvailable }), { type: 'error' });
@@ -1098,6 +1129,7 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
         reason: reason.trim(),
         adjustmentType,
         supplier: supplier.trim(),
+        shelfIds: operationType === 'purchase' ? normalizeShelfIds(shelfIds) : [],
         status: 'accepted'
       })]).map((item) => withItemNames(products, item))
     };
@@ -1570,6 +1602,21 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
                 <input className="input" value={supplier} onChange={e => setSupplier(e.target.value)} placeholder={t('Supplier or source')} list="suppliers-list" />
                 <SuppliersDatalist />
               </label>
+            )}
+
+            {operationType === 'purchase' && (
+              <div style={{ gridColumn: '1 / -1' }}>
+                <ShelfAssignField
+                  shelves={shelves}
+                  value={shelfIds}
+                  onChange={setShelfIds}
+                  onCreate={createShelf}
+                  label={t('Shelf / Storage Location')}
+                  hint={selectedProduct
+                    ? `${t('Current shelf')}: ${shelfLabelText(selectedProduct.shelfIds, shelves, t('Unassigned'))}. ${t('Keep the current shelves to retain them, or change the selection. Shelf assignment does not track a separate shelf quantity.')}`
+                    : t('Optional. Select the product first to see its current shelf.')}
+                />
+              </div>
             )}
 
             <label style={{ gridColumn: '1 / -1' }}>
