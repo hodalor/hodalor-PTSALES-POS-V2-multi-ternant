@@ -10,6 +10,7 @@ import { getMapQty, getStockTarget, markInventoryModified, setMapQty } from '../
 import { receiveCostLot } from '../utils/costLots.js';
 import { safeErrorMessage } from '../utils/safeError.js';
 import { canCompleteManagerStageAsActor } from '../utils/approvalWorkflow.js';
+import { applyShelfIds, normalizeShelfIds } from '../utils/shelfAssignment.js';
 
 const r = Router();
 r.use(requireAuth);
@@ -49,6 +50,7 @@ function normalizeItems(payload = {}) {
         costPerUnit: payload.costPerUnit,
         expiryDate: payload.expiryDate,
         remark: payload.remark || '',
+        shelfIds: payload.shelfIds,
         status: 'pending'
       }];
   return raw
@@ -67,6 +69,7 @@ function normalizeItems(payload = {}) {
       costPerUnit: Number(item.costPerUnit || 0),
       expiryDate: item.expiryDate || undefined,
       remark: String(item.remark || ''),
+      shelfIds: normalizeShelfIds(item.shelfIds),
       status: String(item.status || 'pending').toLowerCase() === 'cancelled' ? 'cancelled' : 'accepted'
     }))
     .filter(item => item.productId && item.baseUnits > 0);
@@ -174,7 +177,8 @@ r.post('/approve', requireRoleOrPerm(['Admin','Manager','Director'], ['approve_p
           const dt = new Date(item.expiryDate);
           if (!Number.isNaN(dt.getTime())) doc.expiryDate = dt;
         }
-        if (cpu != null || item.expiryDate) await doc.save();
+        if (normalizeShelfIds(item.shelfIds).length) applyShelfIds(doc, item.shelfIds, 'replace');
+        if (cpu != null || item.expiryDate || normalizeShelfIds(item.shelfIds).length) await doc.save();
         lastProduct = doc;
         continue;
       }
@@ -208,6 +212,7 @@ r.post('/approve', requireRoleOrPerm(['Admin','Manager','Director'], ['approve_p
         const dt = new Date(item.expiryDate);
         if (!Number.isNaN(dt.getTime())) doc.expiryDate = dt;
       }
+      if (normalizeShelfIds(item.shelfIds).length) applyShelfIds(doc, item.shelfIds, 'replace');
       await doc.save();
       lastProduct = doc;
     }

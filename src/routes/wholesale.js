@@ -2,6 +2,7 @@ import { Router } from 'express';
 import WholesaleOperation from '../models/WholesaleOperation.js';
 import Approval from '../models/Approval.js';
 import { requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
+import { normalizeShelfIds } from '../utils/shelfAssignment.js';
 import { createApprovalForReference } from '../utils/approvalWorkflow.js';
 import mongoose from 'mongoose';
 import { archiveLiveDocument } from '../utils/superBin.js';
@@ -101,7 +102,10 @@ r.post('/operations', requireRoleOrPerm(['Admin', 'Manager', 'Inventory Staff', 
     return res.status(403).json({ error: 'Forbidden' });
   }
   const qty = Math.max(0, Number(body.qty || 0));
-  const items = Array.isArray(body.items) ? body.items : [];
+  const items = (Array.isArray(body.items) ? body.items : []).map((item) => ({
+    ...item,
+    shelfIds: normalizeShelfIds(item?.shelfIds)
+  }));
   if (items.length === 0 && qty <= 0) return res.status(400).json({ error: 'Quantity must be greater than zero' });
   if (items.length === 0 && !body.productId) return res.status(400).json({ error: 'Missing productId' });
   if (operationType === 'transfer' && (!body.fromBranchId || !body.toBranchId)) {

@@ -18,6 +18,7 @@ import { applyCostDelta } from '../utils/costLots.js';
 import { normalizeInventoryType, normalizeTrackType } from '../utils/productUnits.js';
 import { canCompleteManagerStageAsActor } from '../utils/approvalWorkflow.js';
 import { safeErrorMessage, safeErrorStatus } from '../utils/safeError.js';
+import { normalizeShelfIds } from '../utils/shelfAssignment.js';
 
 const r = Router();
 r.use(requireAuth);
@@ -261,6 +262,8 @@ function buildLine(product, variant, branchId, inventoryType, book) {
     sku: String((variant && variant.sku) || product.sku || ''),
     category: String(product.category || ''),
     costPrice: num((variant && variant.costPrice) || product.costPrice),
+    sellingPrice: num((variant && (variant.retailPrice || variant.price)) || product.retailPrice || product.price),
+    shelfIds: normalizeShelfIds(product.shelfIds),
     batchNumber: String(product.batchNumber || product.batch || ''),
     expiryDate: product.expiryDate || null,
     trackType,
@@ -395,15 +398,36 @@ async function refreshOpenCount(count) {
       }
     });
   });
+  const productById = new Map();
+  products.forEach((product) => {
+    productById.set(String(product.id || ''), product);
+    if (product._id) productById.set(String(product._id), product);
+  });
   count.lines = Array.from(byKey.values()).map((line) => {
-    const expected = roundQty(book.get(line.lineKey) || 0);
-    const move = moves.get(line.lineKey) || { received: 0, sold: 0, other: 0 };
+    const plain = line.toObject?.() || line;
+    const product = productById.get(String(plain.productId || ''));
+    const identity = {
+      ...plain,
+      name: plain.name,
+      sku: plain.sku,
+      category: product ? String(product.category || plain.category || '') : plain.category,
+      costPrice: product ? num((product.variants || []).find((variant) => String(variant.id) === String(plain.variantId || ''))?.costPrice || product.costPrice || plain.costPrice) : plain.costPrice,
+      sellingPrice: product ? num((product.variants || []).find((variant) => String(variant.id) === String(plain.variantId || ''))?.retailPrice || (product.variants || []).find((variant) => String(variant.id) === String(plain.variantId || ''))?.price || product.retailPrice || product.price || plain.sellingPrice) : plain.sellingPrice,
+      shelfIds: product ? normalizeShelfIds(product.shelfIds) : normalizeShelfIds(plain.shelfIds),
+      expiryDate: product?.expiryDate || plain.expiryDate || null,
+      batchNumber: product ? String(product.batchNumber || product.batch || plain.batchNumber || '') : plain.batchNumber
+    };
+    if (plain.actualQty != null) {
+      return identity;
+    }
+    const expected = roundQty(book.get(plain.lineKey) || 0);
+    const move = moves.get(plain.lineKey) || { received: 0, sold: 0, other: 0 };
     const received = roundQty(move.received);
     const sold = roundQty(move.sold);
-    const explained = roundQty(num(line.openingQty) + received - sold);
+    const explained = roundQty(num(plain.openingQty) + received - sold);
     const other = roundQty(expected - explained);
     return {
-      ...line.toObject?.() || line,
+      ...identity,
       receivedQty: received,
       soldQty: sold,
       otherQty: other,
@@ -508,13 +532,15 @@ r.post('/', requireRoleOrPerm(['Admin', 'SuperAdmin', 'Manager', 'Director'], ST
     if (existing) {
       return res.status(409).json({ error: 'This branch already has an open stock count. Continue that count or wait until it is approved.', countId: String(existing._id) });
     }
+    const countMethod = String(req.body?.countMethod || '').toLowerCase() === 'location' ? 'location' : 'standard';
     const lines = await snapshotLines(branchId, inventoryType);
     const count = await StockCount.create({
       number: await nextNumber(),
       branchId,
       branchName: branch?.name || '',
       inventoryType,
-      title: String(req.body?.title || 'Full Stock Count'),
+      countMethod,
+      title: String(req.body?.title || (countMethod === 'location' ? 'Location-Based Stock Count' : 'Full Stock Count')),
       note: String(req.body?.note || ''),
       status: 'draft',
       startedAt: new Date(),
@@ -544,23 +570,47 @@ r.patch('/:id/lines', requireRoleOrPerm(['Admin', 'SuperAdmin', 'Manager', 'Dire
   const byKey = new Map(updates.map((line) => [String(line.lineKey || lineKey(line.productId, line.variantId)), line]));
   const userId = String(req.user?.id || req.user?._id || '');
   const userName = actorName(req.user);
+  const products = await Product.find({}).lean();
+  const book = await bookQtyMap(products, count.branchId, count.inventoryType);
+  const moves = await movementMap(count);
+  const countedAt = new Date();
   count.lines = (count.lines || []).map((line) => {
     const update = byKey.get(line.lineKey);
     if (!update || !Object.prototype.hasOwnProperty.call(update, 'actualQty')) return line;
     const raw = update.actualQty;
     const actualQty = raw === '' || raw == null ? null : Math.max(0, roundQty(raw));
+    const plain = line.toObject?.() || line;
+    if (actualQty == null) {
+      return {
+        ...plain,
+        actualQty: null,
+        countedAt: null,
+        countedById: '',
+        countedByName: ''
+      };
+    }
+    const expected = roundQty(book.get(plain.lineKey) || 0);
+    const move = moves.get(plain.lineKey) || { received: 0, sold: 0, other: 0 };
+    const received = roundQty(move.received);
+    const sold = roundQty(move.sold);
+    const explained = roundQty(num(plain.openingQty) + received - sold);
     return {
-      ...(line.toObject?.() || line),
+      ...plain,
       actualQty,
-      countedAt: actualQty == null ? null : new Date(),
-      countedById: actualQty == null ? '' : userId,
-      countedByName: actualQty == null ? '' : userName
+      countedAt,
+      countedById: userId,
+      countedByName: userName,
+      receivedQty: received,
+      soldQty: sold,
+      otherQty: roundQty(expected - explained),
+      expectedQty: expected
     };
   });
   if (count.status === 'paused') count.status = 'draft';
   touchParticipant(count, req.user, 'counted');
   count.markModified('lines');
   await count.save();
+  await refreshOpenCount(count);
   res.json(present(count));
 });
 

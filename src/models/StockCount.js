@@ -9,6 +9,8 @@ const StockCountLineSchema = new mongoose.Schema({
   sku: { type: String, default: '' },
   category: { type: String, default: '' },
   costPrice: { type: Number, default: 0 },
+  sellingPrice: { type: Number, default: 0 },
+  shelfIds: { type: [String], default: [] },
   batchNumber: { type: String, default: '' },
   expiryDate: { type: Date, default: null },
   trackType: { type: String, enum: ['quantity', 'serialized'], default: 'quantity' },
@@ -39,6 +41,7 @@ const StockCountSchema = new mongoose.Schema({
   branchName: { type: String, default: '' },
   inventoryType: { type: String, enum: ['retail', 'wholesale', 'warehouse'], default: 'retail' },
   title: { type: String, default: 'Full Stock Count' },
+  countMethod: { type: String, enum: ['standard', 'location'], default: 'standard' },
   note: { type: String, default: '' },
   status: {
     type: String,

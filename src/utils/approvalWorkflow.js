@@ -13,6 +13,7 @@ import { makeInventoryLine, withInventoryAudit } from './inventoryAudit.js';
 import { refreshCreditSaleStatus, updateCustomerCreditMetrics } from './credit.js';
 import { adjustSerializedUnits, getQuantityOwnedStock, normalizeTrackType, transferSerializedUnits } from './productUnits.js';
 import { assertOutgoingAvailability } from './inTransitLocks.js';
+import { applyShelfIds, normalizeShelfIds } from './shelfAssignment.js';
 
 function resolveWorkflowModels(db = null) {
   return {
@@ -181,6 +182,10 @@ async function applyWholesaleOperation(operation, actor) {
           entries: item.serializedEntries,
           mode: 'increase'
         });
+        if (operation.operationType === 'purchase' && normalizeShelfIds(item.shelfIds).length) {
+          applyShelfIds(product, item.shelfIds, 'replace');
+          dirtyProducts.set(String(product._id), product);
+        }
         acceptedCount += 1;
         continue;
       }
@@ -202,6 +207,9 @@ async function applyWholesaleOperation(operation, actor) {
         source: operation.operationType,
         onHandBefore: current
       });
+      if (operation.operationType === 'purchase' && normalizeShelfIds(item.shelfIds).length) {
+        applyShelfIds(product, item.shelfIds, 'replace');
+      }
       dirtyProducts.set(String(product._id), product);
       inventoryLines.push(makeInventoryLine({
         productId: item.productId,

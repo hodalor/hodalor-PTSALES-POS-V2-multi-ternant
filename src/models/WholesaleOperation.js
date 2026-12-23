@@ -19,6 +19,7 @@ const WholesaleOperationItemSchema = new mongoose.Schema({
   transactionTitle: { type: String, default: '' },
   reason: { type: String, default: '' },
   remark: { type: String, default: '' },
+  shelfIds: { type: [String], default: [] },
   status: { type: String, enum: ['pending', 'accepted', 'cancelled'], default: 'pending' }
 }, { _id: false });
 

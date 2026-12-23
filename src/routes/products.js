@@ -8,6 +8,7 @@ import { applyQuantityStockOverlay, loadOccupyingSerializedCounts, normalizeTrac
 import { uploadMediaString } from '../utils/mediaStorage.js';
 import { archiveLiveDocument } from '../utils/superBin.js';
 import { normalizeTaxConfig } from '../utils/productTax.js';
+import { normalizeShelfIds } from '../utils/shelfAssignment.js';
 import { formatValidationError, validateEnforced } from '../validation/logOnlyValidation.js';
 import { productWriteSchema } from '../validation/schemas.js';
 import { getMasterConnection } from '../config/tenancy.js';
@@ -48,6 +49,10 @@ function toNumberOrZero(value) {
 
 function normalizePricingPayload(body = {}) {
   const out = { ...body };
+  if (Object.prototype.hasOwnProperty.call(out, 'shelfIds') || Object.prototype.hasOwnProperty.call(out, 'shelfId')) {
+    out.shelfIds = normalizeShelfIds(out.shelfIds != null ? out.shelfIds : out.shelfId);
+  }
+  delete out.shelfId;
   out.brand = String(out.brand || '').trim();
   out.baseUnitName = String(out.baseUnitName || '').trim().slice(0, 40);
   const basePrice = toNumberOrZero(out.price || 0);
@@ -310,6 +315,7 @@ r.get('/', async (req, res) => {
     obj.agentPrice = hasNumber(obj.agentPrice) ? toNumberOrZero(obj.agentPrice) : obj.wholesalePrice;
     obj.allowCredit = obj.allowCredit !== false;
     obj.trackType = normalizeTrackType(obj.trackType);
+    obj.shelfIds = normalizeShelfIds(obj.shelfIds);
     obj.lowStock = toNumberOrZero(obj.lowStock || 0);
     obj.wholesaleLowStock = hasNumber(obj.wholesaleLowStock) ? toNumberOrZero(obj.wholesaleLowStock) : obj.lowStock;
     obj.warehouseLowStock = hasNumber(obj.warehouseLowStock) ? toNumberOrZero(obj.warehouseLowStock) : obj.lowStock;
@@ -366,6 +372,34 @@ r.get('/', async (req, res) => {
     }
   } catch {}
   res.json(payload);
+});
+
+r.post('/bulk-shelves', requireRoleOrPerm(['Admin','Manager'], 'edit_products'), async (req, res) => {
+  try {
+    const productIds = Array.isArray(req.body?.productIds) ? req.body.productIds.map((id) => String(id || '').trim()).filter(Boolean) : [];
+    if (!productIds.length) return res.status(400).json({ error: 'Choose at least one product' });
+    const mode = ['add', 'replace', 'remove'].includes(String(req.body?.mode || '')) ? String(req.body.mode) : 'add';
+    const shelfIds = normalizeShelfIds(req.body?.shelfIds);
+    if (mode !== 'replace' && !shelfIds.length) return res.status(400).json({ error: 'Choose at least one shelf' });
+    const updated = [];
+    for (const productId of productIds) {
+      const product = await Product.findOne(productLookupQuery(productId));
+      if (!product) continue;
+      const current = normalizeShelfIds(product.shelfIds);
+      const next = mode === 'replace'
+        ? shelfIds
+        : mode === 'remove'
+          ? current.filter((id) => !shelfIds.includes(id))
+          : Array.from(new Set([...current, ...shelfIds]));
+      product.shelfIds = next;
+      product.markModified('shelfIds');
+      await product.save();
+      updated.push({ id: product.id || String(product._id), shelfIds: next });
+    }
+    res.json({ updated, count: updated.length });
+  } catch (error) {
+    res.status(500).json({ error: error?.message || 'Could not assign shelves' });
+  }
 });
 
 r.post('/', requireRoleOrPerm(['Admin','Manager'], 'edit_products'), async (req, res) => {

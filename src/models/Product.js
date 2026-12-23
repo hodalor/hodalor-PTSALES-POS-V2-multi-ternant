@@ -75,6 +75,7 @@ const ProductSchema = new mongoose.Schema({
   baseUnitName: { type: String, default: '' },
   costLots: { type: [CostLotSchema], default: [] },
   category: { type: String },
+  shelfIds: { type: [String], default: [] },
   barcode: { type: String },
   image: { type: String },
   lowStock: { type: Number, default: 0 },

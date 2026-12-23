@@ -16,6 +16,7 @@ const PurchaseRequestItemSchema = new mongoose.Schema({
   costPerUnit: Number,
   expiryDate: Date,
   remark: String,
+  shelfIds: { type: [String], default: [] },
   status: { type: String, enum: ['pending', 'accepted', 'cancelled'], default: 'pending' }
 }, { _id: false });
 
