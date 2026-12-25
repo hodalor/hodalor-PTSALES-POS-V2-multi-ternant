@@ -225,7 +225,10 @@ r.post('/approve', requireRoleOrPerm(['Admin','Manager','Director'], TRANSFER_AP
           qty: q,
           unitIds: item.unitIds,
           excludeTransferRequestId: String(tr?._id || ''),
-          purpose: 'transfer'
+          purpose: 'transfer',
+          label: p.name || '',
+          allowArrivedBranchId: String(tr.to || ''),
+          allowArrivedInventoryType: String(toInventoryType || 'retail')
         });
         await transferSerializedUnits({
           productId: item.productId,
@@ -234,7 +237,8 @@ r.post('/approve', requireRoleOrPerm(['Admin','Manager','Director'], TRANSFER_AP
           toBranchId: tr.to,
           fromInventoryType,
           toInventoryType,
-          unitIds: item.unitIds
+          unitIds: item.unitIds,
+          resumePartial: true
         });
         lastProduct = p;
         continue;

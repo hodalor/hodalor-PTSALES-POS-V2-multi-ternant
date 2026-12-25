@@ -2,7 +2,7 @@ import WholesaleOperation from '../models/WholesaleOperation.js';
 import TransferRequest from '../models/TransferRequest.js';
 import ProductUnit from '../models/ProductUnit.js';
 import { getStockTarget } from './inventory.js';
-import { getQuantityOwnedStock, normalizeTrackType } from './productUnits.js';
+import { getQuantityOwnedStock, normalizeInventoryType, normalizeTrackType } from './productUnits.js';
 
 function normalizedLockStatuses() {
   return ['pending_manager'];
@@ -110,7 +110,9 @@ export async function assertOutgoingSerializedAvailability({
   excludeWholesaleOperationId = '',
   excludeTransferRequestId = '',
   purpose = 'transfer',
-  label = ''
+  label = '',
+  allowArrivedBranchId = '',
+  allowArrivedInventoryType = ''
 } = {}) {
   const requestedIds = asStringArray(unitIds);
   if (requestedIds.length === 0) return { lockedUnitIds: [] };
@@ -123,12 +125,21 @@ export async function assertOutgoingSerializedAvailability({
     excludeTransferRequestId
   });
   const lockedSet = new Set(locks.unitIdsLocked.map(String));
+  const arrivedBranchId = String(allowArrivedBranchId || '').trim();
+  const arrivedInventoryType = arrivedBranchId ? normalizeInventoryType(allowArrivedInventoryType || 'retail') : '';
   const rows = await ProductUnit.find({ _id: { $in: requestedIds } }, { _id: 1, imei: 1, serialNumber: 1, branchId: 1, inventoryType: 1, status: 1, reservationToken: 1 }).lean();
   const rowById = new Map(rows.map((row) => [String(row?._id || ''), row]));
   const unavailableIds = [];
   const unavailableRows = [];
   requestedIds.forEach((id) => {
     const row = rowById.get(String(id));
+    const alreadyArrived = Boolean(
+      arrivedBranchId
+      && row
+      && String(row?.branchId || '') === arrivedBranchId
+      && normalizeInventoryType(row?.inventoryType) === arrivedInventoryType
+    );
+    if (alreadyArrived) return;
     const sameReservation =
       purpose === 'sale'
       && String(row?.status || '') === 'reserved'
@@ -240,7 +251,9 @@ export async function assertOutgoingAvailability({
   excludeWholesaleOperationId = '',
   excludeTransferRequestId = '',
   purpose = 'transfer',
-  label = ''
+  label = '',
+  allowArrivedBranchId = '',
+  allowArrivedInventoryType = ''
 } = {}) {
   if (normalizeTrackType(product?.trackType) === 'serialized') {
     return assertOutgoingSerializedAvailability({
@@ -253,7 +266,9 @@ export async function assertOutgoingAvailability({
       excludeWholesaleOperationId,
       excludeTransferRequestId,
       purpose,
-      label
+      label,
+      allowArrivedBranchId,
+      allowArrivedInventoryType
     });
   }
   return assertOutgoingQuantityAvailability({

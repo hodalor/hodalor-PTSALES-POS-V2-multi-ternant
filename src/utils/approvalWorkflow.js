@@ -344,7 +344,10 @@ async function applyWholesaleOperation(operation, actor) {
           qty,
           unitIds: item.unitIds,
           excludeWholesaleOperationId: String(operation?._id || ''),
-          purpose: 'transfer'
+          purpose: 'transfer',
+          label: product.name || '',
+          allowArrivedBranchId: String(operation.toBranchId || ''),
+          allowArrivedInventoryType: String(operation.toInventoryType || 'wholesale')
         });
         await transferSerializedUnits({
           productId: item.productId,
@@ -353,7 +356,8 @@ async function applyWholesaleOperation(operation, actor) {
           toBranchId: operation.toBranchId,
           fromInventoryType: operation.fromInventoryType || 'wholesale',
           toInventoryType: operation.toInventoryType || 'wholesale',
-          unitIds: item.unitIds
+          unitIds: item.unitIds,
+          resumePartial: true
         });
         acceptedCount += 1;
         continue;

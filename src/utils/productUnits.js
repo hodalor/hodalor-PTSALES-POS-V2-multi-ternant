@@ -445,29 +445,110 @@ export async function returnSerializedUnits({ unitIds = [], branchId = '', inven
   return rows;
 }
 
-export async function transferSerializedUnits({ productId, variantId = '', fromBranchId, toBranchId, fromInventoryType = 'retail', toInventoryType = 'retail', unitIds = [] }) {
+function serializedUnitMatchesProduct(row, product, variantId = '') {
+  return String(row?.productId || '') === String(product?.id || product?._id || '')
+    && String(row?.variantId || '') === String(variantId || '');
+}
+
+function serializedUnitAtLocation(row, branchId, inventoryType) {
+  return String(row?.branchId || '') === String(branchId || '')
+    && normalizeInventoryType(row?.inventoryType) === normalizeInventoryType(inventoryType);
+}
+
+function unavailableSerializedTransferError(rows = [], ids = []) {
+  const err = new Error('Some serialized units are unavailable for transfer');
+  err.status = 400;
+  err.unavailableUnitIds = Array.from(new Set([
+    ...ids.map((id) => String(id || '')).filter(Boolean),
+    ...rows.map((row) => String(row?._id || '')).filter(Boolean)
+  ]));
+  err.unavailableUnitCodes = Array.from(new Set(
+    rows.map((row) => String(row?.imei || row?.serialNumber || '')).filter(Boolean)
+  ));
+  return err;
+}
+
+export async function transferSerializedUnits({
+  productId,
+  variantId = '',
+  fromBranchId,
+  toBranchId,
+  fromInventoryType = 'retail',
+  toInventoryType = 'retail',
+  unitIds = [],
+  resumePartial = false
+} = {}) {
   const product = await assertSerializedProduct(productId);
-  const rows = await ProductUnit.find({
-    _id: { $in: unitIds },
-    productId: String(product.id || product._id),
-    variantId: String(variantId || ''),
-    branchId: String(fromBranchId),
-    inventoryType: normalizeInventoryType(fromInventoryType),
-    status: 'in_stock'
-  });
-  if (rows.length !== unitIds.length) {
-    const err = new Error('Some serialized units are unavailable for transfer');
-    err.status = 400;
-    throw err;
+  const requestedIds = (Array.isArray(unitIds) ? unitIds : []).map((id) => String(id || '').trim()).filter(Boolean);
+  const fromType = normalizeInventoryType(fromInventoryType);
+  const toType = normalizeInventoryType(toInventoryType);
+
+  if (!resumePartial) {
+    const rows = await ProductUnit.find({
+      _id: { $in: unitIds },
+      productId: String(product.id || product._id),
+      variantId: String(variantId || ''),
+      branchId: String(fromBranchId),
+      inventoryType: fromType,
+      status: 'in_stock'
+    });
+    if (rows.length !== unitIds.length) {
+      const err = new Error('Some serialized units are unavailable for transfer');
+      err.status = 400;
+      throw err;
+    }
+    for (const row of rows) {
+      row.branchId = String(toBranchId);
+      row.inventoryType = toType;
+      await row.save();
+    }
+    await incrementSerializedStock(product, String(fromBranchId), fromType, String(variantId || ''), -rows.length);
+    await incrementSerializedStock(product, String(toBranchId), toType, String(variantId || ''), rows.length);
+    return rows;
   }
-  for (const row of rows) {
+
+  if (requestedIds.length !== (Array.isArray(unitIds) ? unitIds.length : 0) || new Set(requestedIds).size !== requestedIds.length) {
+    throw unavailableSerializedTransferError([], unitIds);
+  }
+
+  const found = await ProductUnit.find({ _id: { $in: requestedIds } });
+  const byId = new Map(found.map((row) => [String(row?._id || ''), row]));
+  const toMove = [];
+  const alreadyMoved = [];
+  const unavailableRows = [];
+  const unavailableIds = [];
+  requestedIds.forEach((id) => {
+    const row = byId.get(id);
+    if (!row || !serializedUnitMatchesProduct(row, product, variantId)) {
+      unavailableIds.push(id);
+      if (row) unavailableRows.push(row);
+      return;
+    }
+    if (serializedUnitAtLocation(row, toBranchId, toType)) {
+      alreadyMoved.push(row);
+      return;
+    }
+    if (serializedUnitAtLocation(row, fromBranchId, fromType) && String(row.status || '') === 'in_stock') {
+      toMove.push(row);
+      return;
+    }
+    unavailableIds.push(id);
+    unavailableRows.push(row);
+  });
+  if (unavailableIds.length > 0) {
+    throw unavailableSerializedTransferError(unavailableRows, unavailableIds);
+  }
+
+  for (const row of toMove) {
     row.branchId = String(toBranchId);
-    row.inventoryType = normalizeInventoryType(toInventoryType);
+    row.inventoryType = toType;
     await row.save();
   }
-  await incrementSerializedStock(product, String(fromBranchId), normalizeInventoryType(fromInventoryType), String(variantId || ''), -rows.length);
-  await incrementSerializedStock(product, String(toBranchId), normalizeInventoryType(toInventoryType), String(variantId || ''), rows.length);
-  return rows;
+  if (toMove.length > 0) {
+    await incrementSerializedStock(product, String(fromBranchId), fromType, String(variantId || ''), -toMove.length);
+    await incrementSerializedStock(product, String(toBranchId), toType, String(variantId || ''), toMove.length);
+  }
+  return [...alreadyMoved, ...toMove];
 }
 
 export async function adjustSerializedUnits({ productId, variantId = '', branchId, inventoryType = 'retail', unitIds = [], entries = [], mode = 'increase' }) {

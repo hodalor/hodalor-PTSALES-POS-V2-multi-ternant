@@ -212,4 +212,56 @@ describe('productUnits characterization', () => {
       reservationToken: ''
     });
   });
+
+  it('resumes a partial serialized transfer without moving units already at the destination', async () => {
+    const inventory = await import('../../src/utils/inventory.js');
+    const saveMoved = vi.fn().mockResolvedValue({});
+    const saveArrived = vi.fn().mockResolvedValue({});
+    const product = {
+      id: 'p1',
+      trackType: 'serialized',
+      save: vi.fn().mockResolvedValue({})
+    };
+    mocks.productFindOne.mockResolvedValue(product);
+    mocks.productUnitFind.mockResolvedValue([
+      {
+        _id: 'unit-arrived',
+        productId: 'p1',
+        variantId: '',
+        branchId: 'easy',
+        inventoryType: 'retail',
+        status: 'in_stock',
+        imei: '111',
+        save: saveArrived
+      },
+      {
+        _id: 'unit-source',
+        productId: 'p1',
+        variantId: '',
+        branchId: 'warehouse',
+        inventoryType: 'warehouse',
+        status: 'in_stock',
+        imei: '222',
+        save: saveMoved
+      }
+    ]);
+    inventory.getStockTarget.mockReturnValue({ container: {}, kind: 'base', product, field: 'stockByBranch' });
+    inventory.getMapQty.mockReturnValue(10);
+
+    const rows = await productUnits.transferSerializedUnits({
+      productId: 'p1',
+      fromBranchId: 'warehouse',
+      toBranchId: 'easy',
+      fromInventoryType: 'warehouse',
+      toInventoryType: 'retail',
+      unitIds: ['unit-arrived', 'unit-source'],
+      resumePartial: true
+    });
+
+    expect(saveArrived).not.toHaveBeenCalled();
+    expect(saveMoved).toHaveBeenCalledOnce();
+    expect(rows).toHaveLength(2);
+    expect(inventory.setMapQty).toHaveBeenCalledTimes(2);
+    expect(inventory.setMapQty.mock.calls.map((call) => call[2])).toEqual([9, 11]);
+  });
 });
