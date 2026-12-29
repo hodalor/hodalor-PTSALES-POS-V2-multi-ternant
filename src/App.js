@@ -136,8 +136,10 @@ function App() {
   const [dataBootstrapReady, setDataBootstrapReady] = useState(false);
   const resolveValidBranchId = useCallback((availableBranches = []) => {
     const roleLower = String(authRole || '').toLowerCase();
-    const canChangeBranch = ['admin', 'manager', 'branch manager', 'superadmin'].includes(roleLower);
     const assigned = authAssignedBranches;
+    const canChangeBranch = ['admin', 'manager', 'branch manager', 'superadmin'].includes(roleLower)
+      || assigned === 'all'
+      || (Array.isArray(assigned) && assigned.length > 1);
     const assignedIds = assigned === 'all'
       ? []
       : (Array.isArray(assigned) ? assigned : [assigned]).map(v => String(v || '').trim()).filter(Boolean);
@@ -630,12 +632,14 @@ function App() {
   useEffect(() => {
     if (!authInitialized || !isAuthed) return;
     const roleLower = String(authRole || '').toLowerCase();
-    const canChangeBranch = ['admin', 'manager', 'branch manager', 'superadmin'].includes(roleLower);
-    if (canChangeBranch) return;
     const assigned = authAssignedBranches;
-    const assignedIds = assigned === 'all'
-      ? []
-      : (Array.isArray(assigned) ? assigned : [assigned]).map(v => String(v || '').trim()).filter(Boolean);
+    const canChangeBranch = ['admin', 'manager', 'branch manager', 'superadmin'].includes(roleLower)
+      || assigned === 'all'
+      || (Array.isArray(assigned) && assigned.length > 1);
+    if (canChangeBranch) return;
+    const assignedIds = Array.isArray(assigned)
+      ? assigned.map(v => String(v || '').trim()).filter(Boolean)
+      : (assigned && assigned !== 'all' ? [String(assigned).trim()].filter(Boolean) : []);
     const allowedIds = new Set([
       String(authUserBranchId || '').trim(),
       ...assignedIds

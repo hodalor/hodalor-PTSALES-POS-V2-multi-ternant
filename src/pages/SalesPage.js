@@ -1075,6 +1075,7 @@ function SalesPage() {
             <th align="left">Credit Mode</th>
             <th align="left">Seller</th>
             <th align="left">Reference</th>
+            <th align="left">Brands</th>
             <th align="left">Items</th>
             <th align="left">Customer</th>
             <th align="left">Total</th>
@@ -1127,6 +1128,22 @@ function SalesPage() {
                   {getSaleRecordLabel(sale)}
                   {sale.receiptNumber && sale.invoiceSerial && sale.receiptNumber !== sale.invoiceSerial ? ` || Receipt: ${sale.receiptNumber}` : ''}
                 </div>
+                </div>
+              </td>
+              <td>
+                <div className="sales-item-snippet">
+                  {(() => {
+                    const seen = new Set();
+                    const brands = [];
+                    (Array.isArray(sale.items) ? sale.items : []).forEach((item) => {
+                      const brand = String(item?.brand || productBrandById.get(String(item?.productId || '')) || '').trim();
+                      const key = brand.toLowerCase();
+                      if (!brand || seen.has(key)) return;
+                      seen.add(key);
+                      brands.push(brand);
+                    });
+                    return brands.join(', ') || '—';
+                  })()}
                 </div>
               </td>
               <td><div className="sales-item-snippet">{sale.items.map(i => `${i.name}${i.brand ? ` (${i.brand})` : ''}${i.spec ? ` [${i.spec}]` : ''}x${i.qty}`).join(', ')}</div></td>

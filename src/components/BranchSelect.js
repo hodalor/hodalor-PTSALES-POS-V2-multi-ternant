@@ -37,7 +37,11 @@ function BranchSelect({
     () => (shouldGroup ? groupBranchesByInventoryType(allowedBranches) : [{ key: 'all', label: '', items: allowedBranches }]),
     [allowedBranches, shouldGroup]
   );
-  const canChange = !enforceRole || rolesAllowed.includes(auth.role) || (includeSuperAdmin && roleLower === 'superadmin');
+  const multiBranchAccess = assigned === 'all' || (Array.isArray(assigned) && assigned.length > 1);
+  const canChange = !enforceRole
+    || rolesAllowed.includes(auth.role)
+    || (includeSuperAdmin && roleLower === 'superadmin')
+    || multiBranchAccess;
   const requestedValue = value ?? currentBranchId;
   const normalizedRequestedValue = includeAll && String(requestedValue || '').toLowerCase() === 'all' ? '' : requestedValue;
   const allowedIds = new Set(allowedBranches.map(b => String(b.id)));

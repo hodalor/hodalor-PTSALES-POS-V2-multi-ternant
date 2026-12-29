@@ -55,7 +55,10 @@ function Header({ onToggleSidebar, sidebarCollapsed = false }) {
   const [paymentNetwork, setPaymentNetwork] = useState('');
   const profileRef = useRef(null);
   const roleLower = String(auth.role || '').toLowerCase();
-  const canChangeBranch = ['admin', 'manager', 'branch manager', 'superadmin'].includes(roleLower);
+  const assignedBranches = auth.user?.assignedBranches ?? 'all';
+  const canChangeBranch = ['admin', 'manager', 'branch manager', 'superadmin'].includes(roleLower)
+    || assignedBranches === 'all'
+    || (Array.isArray(assignedBranches) && assignedBranches.length > 1);
   const pageInventoryType = location.pathname === '/pos'
     ? 'retail'
     : (location.pathname.startsWith('/wholesale-')

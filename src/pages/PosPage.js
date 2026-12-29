@@ -280,13 +280,15 @@ function PosPage({ mode = 'retail' }) {
   const initialPriceTier = isWholesale ? 'wholesale' : isWarehouse ? 'warehouse' : 'retail';
   const defaultCustomerType = isNonRetail ? 'distribution' : 'retail';
   const roleLower = String(auth.role || '').toLowerCase();
-  const isFixedBranchUser = !['admin', 'manager', 'branch manager', 'superadmin'].includes(roleLower);
+  const assignedRaw = auth.user?.assignedBranches;
+  const isFixedBranchUser = !['admin', 'manager', 'branch manager', 'superadmin'].includes(roleLower)
+    && assignedRaw !== 'all'
+    && !(Array.isArray(assignedRaw) && assignedRaw.length > 1);
   const assignedBranchIds = useMemo(() => {
-    const assignedRaw = auth.user?.assignedBranches;
     return assignedRaw === 'all'
       ? []
       : (Array.isArray(assignedRaw) ? assignedRaw : [assignedRaw]).map(v => String(v || '').trim()).filter(Boolean);
-  }, [auth.user?.assignedBranches]);
+  }, [assignedRaw]);
   const scopedBranches = useMemo(
     () => filterBranchesByType(branches, inventoryType),
     [branches, inventoryType]
