@@ -709,7 +709,10 @@ r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], POS_SELL_GRANTS), a
       if (productKeyForLots && !lotSnapshots.has(productKeyForLots)) {
         lotSnapshots.set(productKeyForLots, JSON.parse(JSON.stringify(p.costLots || [])));
       }
-      const catalogCost = variant?.costPrice != null ? Number(variant.costPrice || 0) : Number(p.costPrice || 0);
+      const variantCost = variant != null && Number.isFinite(Number(variant.costPrice)) && Number(variant.costPrice) > 0
+        ? Number(variant.costPrice)
+        : null;
+      const catalogCost = variantCost != null ? variantCost : Number(p.costPrice || 0);
       const consumed = normalizeTrackType(p.trackType) === 'serialized'
         ? null
         : consumeCostLots(p, {
@@ -719,7 +722,10 @@ r.post('/', requireRoleOrPerm(['Admin','Manager','Cashier'], POS_SELL_GRANTS), a
           qty: it.qty,
           onHandBefore: availableQty
         });
-      const cp = consumed ? consumed.unitCost : catalogCost;
+      const lotCost = consumed && Number.isFinite(Number(consumed.unitCost)) && Number(consumed.unitCost) > 0
+        ? Number(consumed.unitCost)
+        : null;
+      const cp = lotCost != null ? lotCost : catalogCost;
       if (Number.isFinite(cp) && cp > 0) costTotal += cp * it.qty;
       const requestedPrice = Math.max(0, Number(it.requestedPrice || 0));
       const resolvedTierPrice = resolveTierPrice(
