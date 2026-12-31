@@ -6,6 +6,8 @@ import { normalizeShelfIds } from '../utils/shelfAssignment.js';
 import { createApprovalForReference } from '../utils/approvalWorkflow.js';
 import mongoose from 'mongoose';
 import { archiveLiveDocument } from '../utils/superBin.js';
+import Branch from '../models/Branch.js';
+import { normalizeInventoryType } from '../utils/productUnits.js';
 
 const r = Router();
 
@@ -110,6 +112,17 @@ r.post('/operations', requireRoleOrPerm(['Admin', 'Manager', 'Inventory Staff', 
   if (items.length === 0 && !body.productId) return res.status(400).json({ error: 'Missing productId' });
   if (operationType === 'transfer' && (!body.fromBranchId || !body.toBranchId)) {
     return res.status(400).json({ error: 'Transfer requires fromBranchId and toBranchId' });
+  }
+  if (operationType === 'transfer') {
+    const sourceBranch = await Branch.findOne({ id: String(body.fromBranchId) });
+    if (!sourceBranch) return res.status(404).json({ error: 'Source branch not found' });
+    if (normalizeInventoryType(sourceBranch.branchType) !== operationArea) {
+      return res.status(400).json({
+        error: operationArea === 'warehouse'
+          ? 'Warehouse transfers must start from a warehouse branch'
+          : 'Distribution transfers must start from a distribution branch'
+      });
+    }
   }
   if (operationType !== 'transfer' && !body.branchId) {
     return res.status(400).json({ error: 'Branch is required' });

@@ -5,6 +5,7 @@ import Product from '../models/Product.js';
 import Audit from '../models/Audit.js';
 import ServerLog from '../models/ServerLog.js';
 import { requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
+import Branch from '../models/Branch.js';
 import { getQuantityOwnedStock, normalizeTrackType, resolveInventoryTypeFromBranch, transferSerializedUnits } from '../utils/productUnits.js';
 import { getStockTarget, getMapQty, markInventoryModified, setMapQty } from '../utils/inventory.js';
 import { transferCostLots } from '../utils/costLots.js';
@@ -117,6 +118,11 @@ r.post('/requests', requireRoleOrPerm(['Admin','Manager','Inventory Staff'], 'ad
   }
   if (!fromBranch || !toBranch) {
     return res.status(400).json({ error: 'Missing from or to branch' });
+  }
+  const sourceBranch = await Branch.findOne({ id: fromBranch });
+  if (!sourceBranch) return res.status(404).json({ error: 'Source branch not found' });
+  if (String(sourceBranch.branchType || 'retail').toLowerCase() !== 'retail') {
+    return res.status(400).json({ error: 'Retail transfers must start from a retail branch' });
   }
   if (clientId) {
     const existing = await TransferRequest.findOne({ clientId });
