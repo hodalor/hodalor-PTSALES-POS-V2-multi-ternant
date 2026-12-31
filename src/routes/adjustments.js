@@ -4,6 +4,7 @@ import Audit from '../models/Audit.js';
 import ServerLog from '../models/ServerLog.js';
 import { requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
 import AdjustmentRequest from '../models/AdjustmentRequest.js';
+import Branch from '../models/Branch.js';
 import mongoose from 'mongoose';
 import { adjustSerializedUnits, assertQuantityDecreaseKeepsSerializedOccupancy, normalizeTrackType, resolveInventoryTypeFromBranch } from '../utils/productUnits.js';
 import { getMapQty, getStockTarget, markInventoryModified, setMapQty } from '../utils/inventory.js';
@@ -149,6 +150,11 @@ r.post('/requests', requireRoleOrPerm(['Admin','Manager','Inventory Staff'], 'ad
   const { productId, branchId, delta, variantId, remark, clientId } = req.body || {};
   if (!productId || !branchId) return res.status(400).json({ error: 'Missing productId or branchId' });
   if (!Number.isFinite(Number(delta)) || Number(delta) === 0) return res.status(400).json({ error: 'Delta must be non-zero number' });
+  const branch = await Branch.findOne({ id: String(branchId) });
+  if (!branch) return res.status(404).json({ error: 'Branch not found' });
+  if (String(branch.branchType || 'retail').toLowerCase() !== 'retail') {
+    return res.status(400).json({ error: 'Retail adjustments must use a retail branch' });
+  }
   const cid = String(clientId || '').trim();
   if (cid) {
     const existing = await AdjustmentRequest.findOne({ clientId: cid });

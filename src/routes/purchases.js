@@ -5,6 +5,7 @@ import Product from '../models/Product.js';
 import Audit from '../models/Audit.js';
 import ServerLog from '../models/ServerLog.js';
 import { requireAuth, requireRoleOrPerm } from '../middleware/auth.js';
+import Branch from '../models/Branch.js';
 import { createSerializedUnits, normalizeTrackType, resolveInventoryTypeFromBranch } from '../utils/productUnits.js';
 import { getMapQty, getStockTarget, markInventoryModified, setMapQty } from '../utils/inventory.js';
 import { receiveCostLot } from '../utils/costLots.js';
@@ -98,6 +99,13 @@ r.post('/requests', requireRoleOrPerm(['Admin','Manager','Inventory Staff'], 'ad
   if (clientId) {
     const existing = await PurchaseRequest.findOne({ clientId });
     if (existing) return res.json(existing);
+  }
+  const branchId = String(payload.branchId || '').trim();
+  if (!branchId) return res.status(400).json({ error: 'Missing branchId' });
+  const branch = await Branch.findOne({ id: branchId });
+  if (!branch) return res.status(404).json({ error: 'Branch not found' });
+  if (String(branch.branchType || 'retail').toLowerCase() !== 'retail') {
+    return res.status(400).json({ error: 'Retail purchases must use a retail branch' });
   }
   const pr = await PurchaseRequest.create({
     ...payload,
