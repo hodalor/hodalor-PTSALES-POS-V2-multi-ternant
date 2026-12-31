@@ -22,7 +22,7 @@ import { useAppLanguage } from '../utils/localization';
 import { formatDateTime, getOperationSearchValues, getProductDisplayMeta, matchesDateField, matchesFilterText, withItemNames } from '../utils/inventoryFilters';
 import { findLoadedSerializedUnit, findProductByScanCode, mergeSerializedUnitLine, productTrackType } from '../utils/transferScan';
 import { canCompleteManagerStageAsActor, directorApproverNameFromRow } from '../utils/approvalAuth';
-import { normalizeBranchType } from '../utils/branchTypes';
+import { filterBranchesByAccess, filterBranchesByType, normalizeBranchType } from '../utils/branchTypes';
 import { clampAvailableQuantity, getProductStockAtBranch, getReservedLineQuantity } from '../utils/branchStock';
 
 function normalizeTransferReviewStatus(value) {
@@ -202,16 +202,16 @@ function TransfersPage() {
   const [bulkAction, setBulkAction] = useState('');
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const assigned = auth.user?.assignedBranches || 'all';
-  const accessibleBranchOptions = useMemo(() => {
-    if (roleLower === 'superadmin' || roleLower === 'admin' || assigned === 'all') return branches;
-    const ids = new Set(Array.isArray(assigned) ? assigned : [assigned]);
-    return branches.filter(b => ids.has(b.id));
-  }, [roleLower, assigned, branches]);
-  const retailFromBranchOptions = useMemo(
-    () => accessibleBranchOptions.filter((branch) => {
-      const kind = normalizeBranchType(branch?.branchType);
-      return kind === 'retail' || kind === 'warehouse';
+  const accessibleBranchOptions = useMemo(
+    () => filterBranchesByAccess(branches, {
+      role: auth.role,
+      assigned,
+      branchId: auth.user?.branchId
     }),
+    [assigned, auth.role, auth.user?.branchId, branches]
+  );
+  const retailFromBranchOptions = useMemo(
+    () => filterBranchesByType(accessibleBranchOptions, 'retail'),
     [accessibleBranchOptions]
   );
   const destinationBranchOptions = useMemo(

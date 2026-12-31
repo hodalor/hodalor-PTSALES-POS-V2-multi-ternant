@@ -12,6 +12,37 @@ export function filterBranchesByType(branches = [], branchType = 'retail') {
   );
 }
 
+export function filterBranchesByAccess(branches = [], { role, assigned, branchId } = {}) {
+  const list = Array.isArray(branches) ? branches : [];
+  const roleLower = String(role || '').toLowerCase();
+  if (roleLower === 'superadmin' || roleLower === 'admin' || assigned === 'all') return list;
+  const ids = new Set(
+    [branchId, ...(Array.isArray(assigned) ? assigned : [assigned])]
+      .map((value) => String(value || '').trim())
+      .filter(Boolean)
+  );
+  return list.filter((branch) => ids.has(String(branch?.id || '')));
+}
+
+const RETAIL_SCOPED_PATHS = [
+  '/pos',
+  '/promotions',
+  '/purchases',
+  '/transfers',
+  '/adjustments',
+  '/refunds',
+  '/invoices',
+  '/sales'
+];
+
+export function inventoryTypeForPath(pathname = '') {
+  const path = String(pathname || '');
+  if (path.startsWith('/wholesale-')) return 'wholesale';
+  if (path.startsWith('/warehouse-')) return 'warehouse';
+  if (RETAIL_SCOPED_PATHS.some((prefix) => path === prefix || path.startsWith(`${prefix}/`))) return 'retail';
+  return '';
+}
+
 export function getInventoryAreaName(branchType = 'retail') {
   const kind = normalizeBranchType(branchType);
   if (kind === 'warehouse') return 'warehouse';

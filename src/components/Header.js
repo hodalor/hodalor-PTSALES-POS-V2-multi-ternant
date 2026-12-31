@@ -14,7 +14,7 @@ import { resetTenantAppState } from '../store';
 import { useLanguage } from './LanguageProvider';
 import Modal from './Modal';
 import { claimRenewalVerify, finishRenewalVerify, releaseRenewalVerify } from '../utils/renewalVerifyLock';
-import { filterBranchesByType, normalizeBranchType } from '../utils/branchTypes';
+import { filterBranchesByAccess, filterBranchesByType, inventoryTypeForPath } from '../utils/branchTypes';
 
 function formatPaymentCurrency(amount, info = {}) {
   if (amount == null) return '';
@@ -59,32 +59,34 @@ function Header({ onToggleSidebar, sidebarCollapsed = false }) {
   const canChangeBranch = ['admin', 'manager', 'branch manager', 'superadmin'].includes(roleLower)
     || assignedBranches === 'all'
     || (Array.isArray(assignedBranches) && assignedBranches.length > 1);
-  const pageInventoryType = location.pathname === '/pos'
-    ? 'retail'
-    : (location.pathname.startsWith('/wholesale-')
-      ? 'wholesale'
-      : (location.pathname.startsWith('/warehouse-') ? 'warehouse' : ''));
+  const pageInventoryType = inventoryTypeForPath(location.pathname);
+  const accessibleBranches = useMemo(
+    () => filterBranchesByAccess(branches, {
+      role: auth.role,
+      assigned: assignedBranches,
+      branchId: auth.user?.branchId
+    }),
+    [assignedBranches, auth.role, auth.user?.branchId, branches]
+  );
   const pageBranches = useMemo(
-    () => (pageInventoryType ? filterBranchesByType(branches, pageInventoryType) : branches),
-    [branches, pageInventoryType]
+    () => (pageInventoryType ? filterBranchesByType(accessibleBranches, pageInventoryType) : accessibleBranches),
+    [accessibleBranches, pageInventoryType]
   );
   const currentBranch = branches.find((branch) => String(branch.id) === String(currentBranchId));
   const pageBranchId = pageInventoryType
-    ? (normalizeBranchType(currentBranch?.branchType) === pageInventoryType
+    ? (pageBranches.some((branch) => String(branch.id) === String(currentBranchId || ''))
       ? currentBranchId
       : (pageBranches[0]?.id || ''))
     : currentBranchId;
   const pageBranchName = pageBranches.find((branch) => String(branch.id) === String(pageBranchId))?.name
     || currentBranch?.name
     || '';
-  const isPosPage = location.pathname === '/pos'
-    || location.pathname === '/wholesale-pos'
-    || location.pathname === '/warehouse-pos';
+  const isInventoryScopedPage = Boolean(pageInventoryType);
   useEffect(() => {
-    if (!canChangeBranch || !isPosPage || !pageBranchId) return;
+    if (!canChangeBranch || !isInventoryScopedPage || !pageBranchId) return;
     if (String(pageBranchId) === String(currentBranchId || '')) return;
     dispatch(setCurrentBranch(pageBranchId));
-  }, [canChangeBranch, currentBranchId, dispatch, isPosPage, pageBranchId]);
+  }, [canChangeBranch, currentBranchId, dispatch, isInventoryScopedPage, pageBranchId]);
   const canResetOwnPassword = ['admin', 'superadmin'].includes(roleLower) || (Array.isArray(auth.grants) && auth.grants.includes('reset_own_password'));
   const expiryTs = settings?.subscriptionExpiresAt ? new Date(settings.subscriptionExpiresAt).getTime() : 0;
   const isPermanent = !!settings?.subscriptionPermanent;

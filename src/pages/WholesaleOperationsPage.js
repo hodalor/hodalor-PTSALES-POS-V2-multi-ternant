@@ -14,7 +14,7 @@ import { refreshAffectedProducts } from '../utils/inventoryRefresh';
 import { ensureSupplierByName } from '../utils/suppliers';
 import LoadingDots from '../components/LoadingDots';
 import { useAppLanguage } from '../utils/localization';
-import { filterBranchesByType, formatBranchInventoryLabel, groupBranchesByInventoryType, normalizeBranchType } from '../utils/branchTypes';
+import { filterBranchesByAccess, filterBranchesByType, formatBranchInventoryLabel, groupBranchesByInventoryType, normalizeBranchType } from '../utils/branchTypes';
 import { clampAvailableQuantity, getProductStockAtBranch, getReservedLineQuantity } from '../utils/branchStock';
 import { formatDateTime, getOperationSearchValues, getProductDisplayMeta, matchesDateField, matchesFilterText, withItemNames } from '../utils/inventoryFilters';
 import { findLoadedSerializedUnit, findProductByScanCode, mergeSerializedUnitLine, productTrackType } from '../utils/transferScan';
@@ -163,10 +163,16 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
   const assigned = auth.user?.assignedBranches || 'all';
 
   const branchOptions = useMemo(() => {
-    // Stock operation creation should depend on whether the tenant has valid stock-holding
-    // branches, not on how many branches are assigned to the current user.
     return Array.isArray(branches) ? branches : [];
   }, [branches]);
+  const accessibleBranchOptions = useMemo(
+    () => filterBranchesByAccess(branchOptions, {
+      role: auth.role,
+      assigned,
+      branchId: auth.user?.branchId
+    }),
+    [assigned, auth.role, auth.user?.branchId, branchOptions]
+  );
   const allowedBranchIds = useMemo(() => {
     if (roleLower === 'superadmin' || roleLower === 'admin' || assigned === 'all') return null;
     return new Set(
@@ -177,8 +183,8 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
   }, [assigned, auth.user?.branchId, roleLower]);
   const normalizedArea = String(operationArea || 'wholesale').toLowerCase() === 'warehouse' ? 'warehouse' : 'wholesale';
   const scopedBranchOptions = useMemo(
-    () => filterBranchesByType(branchOptions, normalizedArea),
-    [branchOptions, normalizedArea]
+    () => filterBranchesByType(accessibleBranchOptions, normalizedArea),
+    [accessibleBranchOptions, normalizedArea]
   );
   const hasScopedBranches = scopedBranchOptions.length > 0;
   const hasEnoughTransferBranches = branchOptions.length >= 2;
@@ -322,8 +328,8 @@ function WholesaleOperationsPage({ operationType, operationArea = 'wholesale' })
   const qtyInputRef = useRef(null);
   const productScanBusyRef = useRef(false);
   const transferFromBranchOptions = useMemo(
-    () => branchOptions,
-    [branchOptions]
+    () => filterBranchesByType(accessibleBranchOptions, normalizedArea),
+    [accessibleBranchOptions, normalizedArea]
   );
   const transferToBranchOptions = useMemo(
     () => branchOptions.filter(branch => String(branch.id) !== String(fromBranchId || '')),
