@@ -54,6 +54,26 @@ export function getTotalStock(entity, inventoryType = 'retail') {
   return counted == null ? numeric : counted;
 }
 
+const ALL_INVENTORY_TYPES = ['retail', 'wholesale', 'warehouse'];
+
+export function getProductStockWithVariants(product, branchId = '', inventoryType = 'retail') {
+  if (!product || typeof product !== 'object') return 0;
+  const types = String(inventoryType || 'retail').toLowerCase() === 'all'
+    ? ALL_INVENTORY_TYPES
+    : [String(inventoryType || 'retail').toLowerCase()];
+  const entities = [product, ...(Array.isArray(product.variants) ? product.variants : [])];
+  const normalizedBranchId = normalizeBranchId(branchId);
+  const allBranches = !normalizedBranchId || normalizedBranchId === 'all';
+  let total = 0;
+  for (const entity of entities) {
+    for (const type of types) {
+      if (allBranches) total += getTotalStock(entity, type);
+      else total += getBranchStock(entity, normalizedBranchId, type);
+    }
+  }
+  return total;
+}
+
 export function getProductStockAtBranch(product, {
   variantId = '',
   branchId = '',

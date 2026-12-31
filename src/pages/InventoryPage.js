@@ -15,7 +15,7 @@ import { exportCsv, exportTablePdf } from '../utils/exporters';
 import Modal from '../components/Modal';
 import FilterSearchSelect from '../components/FilterSearchSelect';
 import { useAppLanguage } from '../utils/localization';
-import { getBranchStock, getTotalStock } from '../utils/branchStock';
+import { getBranchStock, getProductStockWithVariants, getTotalStock } from '../utils/branchStock';
 import { getProductBrand, getProductSearchText } from '../utils/productSearch';
 import { describePackStock } from '../utils/packs';
 import { costLotGroups, stockCostValue } from '../utils/costLots';
@@ -92,7 +92,7 @@ function InventoryPage() {
   const offlineBackupAllowed = isOfflineBackupEnabled(settings);
   const allowManualStockEdit = false;
   const [branchId, setBranchId] = useState(currentBranchId);
-  const [viewInventoryType, setViewInventoryType] = useState('retail');
+  const [viewInventoryType, setViewInventoryType] = useState('all');
   const [modalId, setModalId] = useState(null);
   const [openVariantsFor, setOpenVariantsFor] = useState(null);
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -111,6 +111,7 @@ function InventoryPage() {
   const normalizedBranchId = String(branchId || '').trim().toLowerCase();
   const isAllBranches = normalizedBranchId === '' || normalizedBranchId === 'all';
   const isCombinedInventoryView = isAllBranches && viewInventoryType === 'all';
+  const countCompleteStock = isCombinedInventoryView || !isAllBranches;
   const inventoryTypeLabel = useMemo(() => (
     viewInventoryType === 'all'
       ? t('All Inventory Types')
@@ -127,7 +128,6 @@ function InventoryPage() {
   ), [t, viewInventoryType]);
 
   const branch = useMemo(() => (isAllBranches ? null : (branches.find(b => b.id === branchId) || branches[0])), [branches, branchId, isAllBranches]);
-  const selectedBranchInventoryType = useMemo(() => normalizeInventoryType(branch?.branchType), [branch?.branchType]);
   const inventoryTypeLocked = !isAllBranches && !!branch;
   const categoryOptions = useMemo(() => (
     Array.from(new Set(products.map((p) => String(p.category || '').trim()).filter(Boolean)))
@@ -175,6 +175,10 @@ function InventoryPage() {
     setViewInventoryType((prev) => prev === nextType ? prev : nextType);
   }, [branches, branchId, isAllBranches]);
   useEffect(() => {
+    if (!isAllBranches) return;
+    setViewInventoryType('all');
+  }, [isAllBranches]);
+  useEffect(() => {
     if (isAllBranches) return;
     if (viewInventoryType !== 'all') return;
     const fallbackType = branch ? normalizeInventoryType(branch.branchType) : 'retail';
@@ -190,18 +194,20 @@ function InventoryPage() {
 
   const getStockForProductByType = useCallback((product, targetBranchId = branchId, inventoryType = viewInventoryType) => {
     void serializedCountVersion;
+    if (String(product?.trackType || 'quantity') !== 'serialized') {
+      return getProductStockWithVariants(product, targetBranchId, inventoryType);
+    }
     if (!targetBranchId || String(targetBranchId) === 'all') return getTotalStock(product, inventoryType);
     const numeric = getBranchStock(product, targetBranchId, inventoryType);
-    if (String(product?.trackType || 'quantity') !== 'serialized') return numeric;
     return serializedDisplayCount(product?.id || product?._id || '', '', targetBranchId, inventoryType, numeric);
   }, [branchId, serializedCountVersion, viewInventoryType]);
 
   const getStockForProduct = useCallback((product, targetBranchId = branchId) => {
-    if (isCombinedInventoryView) {
+    if (isCombinedInventoryView || (!isAllBranches && targetBranchId && String(targetBranchId) !== 'all')) {
       return COMBINED_INVENTORY_TYPES.reduce((sum, inventoryType) => sum + getStockForProductByType(product, targetBranchId, inventoryType), 0);
     }
     return getStockForProductByType(product, targetBranchId, viewInventoryType);
-  }, [branchId, getStockForProductByType, isCombinedInventoryView, viewInventoryType]);
+  }, [branchId, getStockForProductByType, isAllBranches, isCombinedInventoryView, viewInventoryType]);
 
   const getSalePriceByType = useCallback((product, inventoryType = viewInventoryType) => {
     return Number(
@@ -248,16 +254,31 @@ function InventoryPage() {
       qty,
       fallbackUnitCost: p.costPrice
     }).value;
+    const costOfProductType = (p, inventoryType) => {
+      const parentQty = getProductStockWithVariants({ ...p, variants: [] }, branchId, inventoryType);
+      let value = costOf(p, inventoryType, parentQty);
+      for (const variant of (Array.isArray(p.variants) ? p.variants : [])) {
+        const variantQty = getProductStockWithVariants({ ...variant, variants: [] }, branchId, inventoryType);
+        value += stockCostValue(p, {
+          branchId,
+          inventoryType,
+          variantId: variant.id || '',
+          qty: variantQty,
+          fallbackUnitCost: variant.costPrice != null ? variant.costPrice : p.costPrice
+        }).value;
+      }
+      return value;
+    };
     const totalCost = rows.reduce((sum, p) => {
-      if (isCombinedInventoryView) {
+      if (countCompleteStock) {
         return sum + COMBINED_INVENTORY_TYPES.reduce((typeSum, inventoryType) => (
-          typeSum + costOf(p, inventoryType, getStockForProductByType(p, branchId, inventoryType))
+          typeSum + costOfProductType(p, inventoryType)
         ), 0);
       }
-      return sum + costOf(p, viewInventoryType, getStockForProduct(p, branchId));
+      return sum + costOfProductType(p, viewInventoryType);
     }, 0);
     const expectedRevenue = rows.reduce((sum, p) => {
-      if (isCombinedInventoryView) {
+      if (countCompleteStock) {
         return sum + COMBINED_INVENTORY_TYPES.reduce((typeSum, inventoryType) => (
           typeSum + (getExpectedUnitRevenueByType(p, inventoryType) * getStockForProductByType(p, branchId, inventoryType))
         ), 0);
@@ -265,16 +286,16 @@ function InventoryPage() {
       return sum + (getExpectedUnitRevenueByType(p, viewInventoryType) * getStockForProduct(p, branchId));
     }, 0);
     const expectedProfit = rows.reduce((sum, p) => {
-      if (isCombinedInventoryView) {
+      if (countCompleteStock) {
         return sum + COMBINED_INVENTORY_TYPES.reduce((typeSum, inventoryType) => {
           const qty = getStockForProductByType(p, branchId, inventoryType);
           const revenue = getExpectedUnitRevenueByType(p, inventoryType) * qty;
-          return typeSum + Math.max(0, revenue - costOf(p, inventoryType, qty));
+          return typeSum + Math.max(0, revenue - costOfProductType(p, inventoryType));
         }, 0);
       }
       const qty = getStockForProduct(p, branchId);
       const revenue = getExpectedUnitRevenueByType(p, viewInventoryType) * qty;
-      return sum + Math.max(0, revenue - costOf(p, viewInventoryType, qty));
+      return sum + Math.max(0, revenue - costOfProductType(p, viewInventoryType));
     }, 0);
     return {
       categories: new Set(rows.map((p) => String(p.category || 'Uncategorized'))).size,
@@ -284,7 +305,7 @@ function InventoryPage() {
       expectedRevenue,
       expectedProfit
     };
-  }, [rows, branchId, getExpectedUnitRevenueByType, getStockForProduct, getStockForProductByType, isCombinedInventoryView, viewInventoryType]);
+  }, [rows, branchId, countCompleteStock, getExpectedUnitRevenueByType, getStockForProduct, getStockForProductByType, viewInventoryType]);
 
   const getEntityStockByType = useCallback((entity, targetBranchId = branchId, inventoryType = viewInventoryType) => {
     void serializedCountVersion;
@@ -298,11 +319,11 @@ function InventoryPage() {
   }, [branchId, serializedCountVersion, viewInventoryType]);
 
   const getEntityStock = useCallback((entity, targetBranchId = branchId) => {
-    if (isCombinedInventoryView) {
+    if (isCombinedInventoryView || (!isAllBranches && targetBranchId && String(targetBranchId) !== 'all')) {
       return COMBINED_INVENTORY_TYPES.reduce((sum, inventoryType) => sum + getEntityStockByType(entity, targetBranchId, inventoryType), 0);
     }
     return getEntityStockByType(entity, targetBranchId, viewInventoryType);
-  }, [branchId, getEntityStockByType, isCombinedInventoryView, viewInventoryType]);
+  }, [branchId, getEntityStockByType, isAllBranches, isCombinedInventoryView, viewInventoryType]);
 
   const getEntitySalePriceByType = useCallback((entity, parent = null, inventoryType = viewInventoryType) => {
     const source = entity || parent || {};
@@ -563,7 +584,7 @@ function InventoryPage() {
             </button>
             {inventoryTypeLocked ? (
               <span style={{ color: '#64748b', fontSize: 12 }}>
-                {t('Locked to')} <strong>{selectedBranchInventoryType === 'wholesale' ? t('Distribution') : selectedBranchInventoryType === 'warehouse' ? t('Warehouse') : t('Retail')}</strong> {t('for')} <strong>{branch?.name || branch?.code || t('selected branch')}</strong>
+                {t('Showing all stock at')} <strong>{branch?.name || branch?.code || t('selected branch')}</strong>
               </span>
             ) : null}
         </div>
@@ -652,7 +673,7 @@ function InventoryPage() {
               <th align="left">SKU</th>
               <th align="left">Price</th>
               <th align="left">Barcode</th>
-              <th align="left">Stock ({viewInventoryType === 'all' ? 'All Inventory Types' : viewInventoryType === 'wholesale' ? 'Distribution' : viewInventoryType === 'warehouse' ? 'Warehouse' : 'Retail'} – {isAllBranches ? 'All Branches' : (branch?.code || branch?.name)})</th>
+              <th align="left">Stock ({!isAllBranches || viewInventoryType === 'all' ? 'All Inventory Types' : viewInventoryType === 'wholesale' ? 'Distribution' : viewInventoryType === 'warehouse' ? 'Warehouse' : 'Retail'} – {isAllBranches ? 'All Branches' : (branch?.code || branch?.name)})</th>
             </tr>
           </thead>
           <tbody>
@@ -768,9 +789,9 @@ function InventoryPage() {
                 ))}
                 <div><strong>Barcode:</strong> <code style={{ fontSize: 12 }}>{selected.barcode || '—'}</code></div>
                 <div><strong>Low Stock:</strong> {selected.lowStock ?? 0}</div>
-                <div><strong>{String(selected.trackType || 'quantity') === 'serialized' ? 'Serialized Retail Units' : 'Total Retail Across Branches'}:</strong> {getTotalStock(selected, 'retail')}</div>
-                <div><strong>{String(selected.trackType || 'quantity') === 'serialized' ? 'Serialized Distribution Units' : 'Total Distribution Across Branches'}:</strong> {getTotalStock(selected, 'wholesale')}</div>
-                <div><strong>{String(selected.trackType || 'quantity') === 'serialized' ? 'Serialized Warehouse Units' : 'Total Warehouse Across Branches'}:</strong> {getTotalStock(selected, 'warehouse')}</div>
+                <div><strong>{String(selected.trackType || 'quantity') === 'serialized' ? 'Serialized Retail Units' : 'Total Retail Across Branches'}:</strong> {getProductStockWithVariants(selected, 'all', 'retail')}</div>
+                <div><strong>{String(selected.trackType || 'quantity') === 'serialized' ? 'Serialized Distribution Units' : 'Total Distribution Across Branches'}:</strong> {getProductStockWithVariants(selected, 'all', 'wholesale')}</div>
+                <div><strong>{String(selected.trackType || 'quantity') === 'serialized' ? 'Serialized Warehouse Units' : 'Total Warehouse Across Branches'}:</strong> {getProductStockWithVariants(selected, 'all', 'warehouse')}</div>
                 <div style={{ gridColumn: '1 / -1', marginTop: 8 }}>
                   <strong>{t('Stock by cost')}</strong>
                   <div style={{ color: '#64748b', fontSize: 12, marginTop: 4 }}>{t('Older stock keeps the cost it arrived with. Newer stock is listed separately.')}</div>
