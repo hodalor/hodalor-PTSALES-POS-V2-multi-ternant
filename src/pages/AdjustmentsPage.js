@@ -88,7 +88,6 @@ function AdjustmentsPage() {
   const { t } = useAppLanguage();
   const serializedScanInputRef = useRef(null);
   const offlineBackupAllowed = isOfflineBackupEnabled(settings);
-  useEffect(() => { setBranchId(currentBranchId); }, [currentBranchId]);
 
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -163,6 +162,11 @@ function AdjustmentsPage() {
     const hasSelectedRetailBranch = retailBranches.some((branch) => String(branch.id) === String(branchId));
     return hasSelectedRetailBranch ? String(branchId || '') : String(retailBranches[0]?.id || '');
   }, [branchId, retailBranches]);
+  function selectAdjustmentBranch(nextId) {
+    const next = String(nextId || '');
+    setBranchId(next);
+    if (next) setFBranch(next);
+  }
   const availableStock = getProductStockAtBranch(selectedProduct, {
     variantId,
     branchId: createBranchId,
@@ -179,8 +183,13 @@ function AdjustmentsPage() {
       return clampAvailableQuantity(prev, maxEntry);
     });
   }, [quantityIsCapped, maxEntry]);
-  useEffect(() => { setFBranch(currentBranchId); }, [currentBranchId]);
-  useEffect(() => { if (roleLower !== 'superadmin' && roleLower !== 'admin') setFBranch(branchId); }, [roleLower, branchId]);
+  useEffect(() => {
+    if (!createBranchId) return;
+    if (String(branchId || '') !== String(createBranchId)) setBranchId(createBranchId);
+    if (!fBranch || !retailBranches.some((branch) => String(branch.id) === String(fBranch))) {
+      setFBranch(createBranchId);
+    }
+  }, [branchId, createBranchId, fBranch, retailBranches]);
   useEffect(() => {
     let alive = true;
     (async () => {
@@ -690,7 +699,7 @@ function AdjustmentsPage() {
             )}
             <label>
               <div className="field-label">{t('Branch')}</div>
-              <select className="select" value={createBranchId} onChange={e => setBranchId(e.target.value)} style={{ width: '100%' }}>
+              <select className="select" value={createBranchId} onChange={e => selectAdjustmentBranch(e.target.value)} style={{ width: '100%' }}>
                 {retailBranches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
               </select>
             </label>
@@ -927,6 +936,9 @@ function AdjustmentsPage() {
           setApprovalDateFrom={setApprovalDateFrom}
           approvalDateTo={approvalDateTo}
           setApprovalDateTo={setApprovalDateTo}
+          fBranch={fBranch}
+          retailBranches={retailBranches}
+          onBranchChange={selectAdjustmentBranch}
         />
       )}
       <div className="sales-section-card">
@@ -956,7 +968,7 @@ function AdjustmentsPage() {
           </label>
           <label>
             <div className="field-label">Branch</div>
-            <BranchSelect value={fBranch} onChange={setFBranch} />
+            <BranchSelect value={fBranch} onChange={selectAdjustmentBranch} overrideBranches={retailBranches} />
           </label>
           <label>
             <div className="field-label">{t('Search Product')}</div>
@@ -1145,7 +1157,7 @@ function seedAdjustmentReviewItems(row = {}) {
   }];
 }
 
-function ApprovalsSection({ canApprove, canDirectorApprove, canManagerApprove, statusFilter, setStatusFilter, loading, setLoading, products, branches, byId, setDetail, busyId, setBusyId, toast, auth, dispatch, approvalQuery, setApprovalQuery, approvalDateField, setApprovalDateField, approvalDateFrom, setApprovalDateFrom, approvalDateTo, setApprovalDateTo }) {
+function ApprovalsSection({ canApprove, canDirectorApprove, canManagerApprove, statusFilter, setStatusFilter, loading, setLoading, products, branches, byId, setDetail, busyId, setBusyId, toast, auth, dispatch, approvalQuery, setApprovalQuery, approvalDateField, setApprovalDateField, approvalDateFrom, setApprovalDateFrom, approvalDateTo, setApprovalDateTo, fBranch, retailBranches, onBranchChange }) {
   const [requests, setRequests] = useState([]);
   const [reloadAt, setReloadAt] = useState(0);
   const [reviewRow, setReviewRow] = useState(null);
@@ -1179,12 +1191,13 @@ function ApprovalsSection({ canApprove, canDirectorApprove, canManagerApprove, s
   }, [statusFilter, setLoading, reloadAt, toast]);
   const filteredRequests = useMemo(() => {
     return requests.filter((row) => {
+      if (fBranch && String(row.branchId || '') !== String(fBranch)) return false;
       if (!matchesFilterText(getOperationSearchValues(row, products, byId), approvalQuery)) {
         return false;
       }
       return matchesDateField(row, approvalDateField, approvalDateFrom, approvalDateTo);
     });
-  }, [approvalDateField, approvalDateFrom, approvalDateTo, approvalQuery, byId, products, requests]);
+  }, [approvalDateField, approvalDateFrom, approvalDateTo, approvalQuery, byId, fBranch, products, requests]);
   const hasManagerReviewChanges = useMemo(() => {
     if (!reviewRow) return false;
     if (String(reviewRow.status || '').toLowerCase() !== 'pending_manager') return false;
@@ -1388,6 +1401,14 @@ function ApprovalsSection({ canApprove, canDirectorApprove, canManagerApprove, s
         <label>
           <div className="field-label">To</div>
           <input className="input" type="date" value={approvalDateTo} onChange={e => setApprovalDateTo(e.target.value)} />
+        </label>
+        <label>
+          <div className="field-label">Branch</div>
+          <select className="select" value={fBranch || ''} onChange={e => onBranchChange && onBranchChange(e.target.value)}>
+            {(Array.isArray(retailBranches) ? retailBranches : []).map(branch => (
+              <option key={branch.id} value={branch.id}>{branch.name}</option>
+            ))}
+          </select>
         </label>
       </div>
       </div>

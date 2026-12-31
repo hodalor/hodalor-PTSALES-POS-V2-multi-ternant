@@ -80,8 +80,6 @@ function PurchasesPage() {
   const serializedScanInputRef = useRef(null);
   const offlineBackupAllowed = isOfflineBackupEnabled(settings);
   const [auditDetail, setAuditDetail] = useState(null);
-  useEffect(() => { setBranchId(currentBranchId); }, [currentBranchId]);
-  useEffect(() => { setFBranch(currentBranchId); }, [currentBranchId]);
 
   const byId = useMemo(() => {
     const map = new Map();
@@ -167,6 +165,27 @@ function PurchasesPage() {
     () => branchOptions.filter((branch) => String(branch.branchType || 'retail').toLowerCase() === 'retail'),
     [branchOptions]
   );
+  const createBranchId = useMemo(() => {
+    const hasSelectedRetailBranch = retailBranchOptions.some((branch) => String(branch.id) === String(branchId));
+    return hasSelectedRetailBranch ? String(branchId || '') : String(retailBranchOptions[0]?.id || '');
+  }, [branchId, retailBranchOptions]);
+  function selectPurchaseBranch(nextId) {
+    const next = String(nextId || '');
+    setBranchId(next);
+    if (next) setFBranch(next);
+  }
+  function selectPurchaseListBranch(nextId) {
+    const next = String(nextId || '');
+    setFBranch(next);
+    if (next) setBranchId(next);
+  }
+  useEffect(() => {
+    if (!createBranchId) return;
+    if (String(branchId || '') !== String(createBranchId)) setBranchId(createBranchId);
+    if (fBranch && !retailBranchOptions.some((branch) => String(branch.id) === String(fBranch))) {
+      setFBranch(createBranchId);
+    }
+  }, [branchId, createBranchId, fBranch, retailBranchOptions]);
   const basePurchases = useMemo(() => audit.filter((entry) => {
     if (entry.actionType !== 'stock_receive') return false;
     const entryTenantId = String(entry?.tenantId || '').trim().toLowerCase();
@@ -265,7 +284,7 @@ function PurchasesPage() {
       }
     }
     const nextItems = items.length > 0 ? items : null;
-    if (!nextItems && (!selectedProduct || !branchId || (selectedTrackType === 'serialized' ? serializedEntries.length <= 0 : qty <= 0))) {
+    if (!nextItems && (!selectedProduct || !createBranchId || (selectedTrackType === 'serialized' ? serializedEntries.length <= 0 : qty <= 0))) {
       toast.show('Select product/branch and quantity', { type: 'error' });
       return;
     }
@@ -298,7 +317,7 @@ function PurchasesPage() {
     const clientId = `purchase-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const payload = {
       productId: nextItems ? nextItems[0]?.productId : selectedProduct?.id,
-      branchId,
+      branchId: createBranchId,
       baseUnits: nextItems ? nextItems.reduce((sum, item) => sum + Number(item.baseUnits || 0), 0) : baseUnits,
       actor: auth.user?.name || 'unknown',
       supplier: supplierName,
@@ -351,7 +370,7 @@ function PurchasesPage() {
     dispatch(createPurchaseRequest({
       productId: selectedProduct?.id,
       variantId: variantId || null,
-      branchId,
+      branchId: createBranchId,
       baseUnits,
       supplier: supplierName,
       transactionTitle: transactionTitle.trim() || '',
@@ -383,9 +402,9 @@ function PurchasesPage() {
     dispatch(addAudit({
       actor: auth.user?.name || 'unknown',
       actionType: 'purchase_initiated',
-      details: { product: prod?.name || productId, variant: (prod?.variants || []).find(v => v.id === variantId)?.label || '', qty: selectedTrackType === 'serialized' ? serializedEntries.length : Number(qty), pack: selectedTrackType === 'serialized' ? 'Serialized Units' : (pack ? pack.name : 'Base Unit'), factor, baseUnits, branchId, supplier: supplierName, transactionTitle: transactionTitle.trim() || '', cost: price, costPerUnit: cpu, expiryDate: expiryDate || null },
+      details: { product: prod?.name || productId, variant: (prod?.variants || []).find(v => v.id === variantId)?.label || '', qty: selectedTrackType === 'serialized' ? serializedEntries.length : Number(qty), pack: selectedTrackType === 'serialized' ? 'Serialized Units' : (pack ? pack.name : 'Base Unit'), factor, baseUnits, branchId: createBranchId, supplier: supplierName, transactionTitle: transactionTitle.trim() || '', cost: price, costPerUnit: cpu, expiryDate: expiryDate || null },
       remark: note.trim() || '',
-      branchId,
+      branchId: createBranchId,
       offline: !navigator.onLine
     }));
     setQty(1);
@@ -399,6 +418,7 @@ function PurchasesPage() {
     setSerializedEntriesText('');
     setSerializedScanInput('');
     setItems([]);
+    if (createBranchId) setFBranch(createBranchId);
     toast.show(navigator.onLine ? 'Purchase request submitted for approval' : 'Saved offline. Will sync when online.', { type: 'success' });
     setSaving(false);
   }
@@ -424,7 +444,7 @@ function PurchasesPage() {
   }
 
   async function addCurrentItem() {
-    if (!selectedProduct || !branchId || (selectedTrackType === 'serialized' ? serializedEntries.length <= 0 : qty <= 0)) {
+    if (!selectedProduct || !createBranchId || (selectedTrackType === 'serialized' ? serializedEntries.length <= 0 : qty <= 0)) {
       toast.show('Select product/branch and quantity', { type: 'error' });
       return;
     }
@@ -667,7 +687,7 @@ function PurchasesPage() {
             </div>
             <label>
               <div className="field-label">{t('Branch')}</div>
-              <BranchSelect value={branchId} onChange={setBranchId} overrideBranches={retailBranchOptions} />
+              <BranchSelect value={createBranchId} onChange={selectPurchaseBranch} overrideBranches={retailBranchOptions} />
             </label>
             {(selectedProduct?.variants || []).length > 0 && (
               <label>
@@ -859,6 +879,13 @@ function PurchasesPage() {
               <div className="field-label">{t('To')}</div>
               <input className="input" type="date" value={approvalDateTo} onChange={e => setApprovalDateTo(e.target.value)} />
             </label>
+            <label>
+              <div className="field-label">{t('Branch')}</div>
+              <select className="select" value={fBranch} onChange={e => selectPurchaseListBranch(e.target.value)}>
+                {(roleLower === 'superadmin' || roleLower === 'admin') && <option value="">{t('All')}</option>}
+                {retailBranchOptions.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            </label>
           </div>
           </div>
           <div className="sales-table-meta">
@@ -1010,9 +1037,9 @@ function PurchasesPage() {
           </label>
           <label>
             <div className="field-label">{t('Branch')}</div>
-            <select className="select" value={fBranch} onChange={e => setFBranch(e.target.value)}>
+            <select className="select" value={fBranch} onChange={e => selectPurchaseListBranch(e.target.value)}>
               {(roleLower === 'superadmin' || roleLower === 'admin') && <option value="">{t('All')}</option>}
-              {branchOptions.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+              {retailBranchOptions.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
           </label>
           <label>

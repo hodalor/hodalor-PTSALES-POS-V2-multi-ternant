@@ -117,7 +117,7 @@ function TransfersPage() {
   const [requestRemark, setRequestRemark] = useState('');
   const [saving, setSaving] = useState(false);
   const [fActor, setFActor] = useState('');
-  const [fFrom, setFFrom] = useState('');
+  const [fFrom, setFFrom] = useState(currentBranchId || '');
   const [fTo, setFTo] = useState('');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -153,9 +153,6 @@ function TransfersPage() {
   const productScanBusyRef = useRef(false);
   const { t } = useAppLanguage();
   const offlineBackupAllowed = isOfflineBackupEnabled(settings);
-  useEffect(() => {
-    setFromId(currentBranchId);
-  }, [currentBranchId]);
 
   const roleLower = String(auth.role || '').toLowerCase();
   const grants = useMemo(() => (Array.isArray(auth.grants) ? auth.grants : []), [auth.grants]);
@@ -244,6 +241,22 @@ function TransfersPage() {
       setFromId(retailFromBranchOptions[0]?.id || '');
     }
   }, [fromId, retailFromBranchOptions]);
+  function selectTransferFromBranch(nextId) {
+    const next = String(nextId || '');
+    setFromId(next);
+    if (next) setFFrom(next);
+  }
+  function selectTransferFromFilter(nextId) {
+    const next = String(nextId || '');
+    setFFrom(next);
+    if (next && retailFromBranchOptions.some((branch) => String(branch.id) === next)) setFromId(next);
+  }
+  useEffect(() => {
+    if (!fromId || !fFrom) return;
+    if (!allBranchFilterOptions.some((branch) => String(branch.id) === String(fFrom))) {
+      setFFrom(fromId);
+    }
+  }, [allBranchFilterOptions, fFrom, fromId]);
   useEffect(() => {
     if (!destinationBranchOptions.some((branch) => String(branch.id) === String(toId || '')) || String(toId || '') === String(fromId || '')) {
       const nextTo = destinationBranchOptions[0]?.id || '';
@@ -654,17 +667,22 @@ function TransfersPage() {
       const s = r.status === 'pending_approval' ? 'pending_director' : r.status;
       if (s !== statusFilter) return false;
       if (allowedBranches && !allowedBranches.has(r.to) && !allowedBranches.has(r.from)) return false;
+      if (fFrom && String(r.from || r.fromBranchId || '') !== String(fFrom)) return false;
+      if (fTo && String(r.to || r.toBranchId || '') !== String(fTo)) return false;
       return true;
     });
     const workflow = wholesaleInbound.filter(r => {
       const rawStatus = String(r.status || '').toLowerCase();
       if (rawStatus !== statusFilter) return false;
+      const fromBranch = r.fromBranchId || r.from;
       const toBranch = r.toBranchId || r.to;
       if (allowedBranches && !allowedBranches.has(toBranch)) return false;
+      if (fFrom && String(fromBranch || '') !== String(fFrom)) return false;
+      if (fTo && String(toBranch || '') !== String(fTo)) return false;
       return true;
     });
     return [...workflow, ...legacy];
-  }, [requests, wholesaleInbound, statusFilter, allowedBranches]);
+  }, [requests, wholesaleInbound, statusFilter, allowedBranches, fFrom, fTo]);
 
   useEffect(() => {
     let alive = true;
@@ -1030,7 +1048,7 @@ function TransfersPage() {
             )}
             <label>
               <div className="field-label">{t('From Branch')}</div>
-              <BranchSelect value={fromId} onChange={setFromId} overrideBranches={retailFromBranchOptions} enforceRole={false} groupByType showTypeLabel />
+              <BranchSelect value={fromId} onChange={selectTransferFromBranch} overrideBranches={retailFromBranchOptions} enforceRole={false} groupByType showTypeLabel />
             </label>
             <label>
               <div className="field-label">{t('To Branch')}</div>
@@ -1219,6 +1237,20 @@ function TransfersPage() {
               <div className="field-label">{t('To')}</div>
               <input className="input" type="date" value={approvalDateTo} onChange={e => setApprovalDateTo(e.target.value)} />
             </label>
+            <label>
+              <div className="field-label">{t('From Branch')}</div>
+              <select className="select" value={fFrom} onChange={e => selectTransferFromFilter(e.target.value)}>
+                <option value="">{t('All')}</option>
+                {allBranchFilterOptions.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            </label>
+            <label>
+              <div className="field-label">{t('To Branch')}</div>
+              <select className="select" value={fTo} onChange={e => setFTo(e.target.value)}>
+                <option value="">{t('All')}</option>
+                {allBranchFilterOptions.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            </label>
           </div>
           </div>
           <div className="sales-table-meta">
@@ -1322,7 +1354,7 @@ function TransfersPage() {
           </label>
           <label>
             <div className="field-label">{t('From Branch')}</div>
-            <select className="select" value={fFrom} onChange={e => setFFrom(e.target.value)}>
+            <select className="select" value={fFrom} onChange={e => selectTransferFromFilter(e.target.value)}>
               <option value="">{t('All')}</option>
               {allBranchFilterOptions.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
